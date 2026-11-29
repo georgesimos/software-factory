@@ -153,7 +153,8 @@ export function runSchedule(id: string, { run = spawnSync as Spawn } = {}) {
     let r: ReturnType<Spawn>;
     try { r = run(cmd, args, { cwd, env: withClaim(childEnv(process.env)), input: (spec as { stdin?: string }).stdin ?? '', stdio: ['pipe', out, out] }); } finally { fs.closeSync(out); }
     return done({ result: r.status === 0 ? 'ok' : 'failed', exit: r.status ?? null, ...(r.error && { why: String((r.error as Error).message).slice(0, 200) }), log });
-  } finally { cl.release(); }
+  } catch (e) { return done({ result: 'failed', why: String((e as Error).message).slice(0, 200) }); } // a broken config: recorded, not lost in launchd.log
+  finally { cl.release(); }
 }
 // Logs are bounded: the last KEEP_LOGS tick logs, and launchd's own log cut when it grows past LAUNCHD_LOG_MAX.
 function bound(dir: string) {

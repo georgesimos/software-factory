@@ -119,6 +119,7 @@ test('a tick: skipped while its last tick holds the lock, or while the project h
   // a claim whose process is gone no longer blocks: taken over as stale
   takeClaim(`schedule:${s.id}`, 'schedule', { pid: 999999, since: 'gone' });
   assert.equal(runSchedule(s.id, { run: () => ({ status: 1 }) }).result, 'failed'); // ran: a non-zero exit is a failed tick
+  assert.deepEqual(runSchedule(s.id, { run: () => { throw new Error('boom'); } }), { ...JSON.parse(fs.readFileSync(path.join(io.dir, `schedule-${s.id}`, 'last.json'), 'utf8')), result: 'failed', why: 'boom' }); // an error is recorded too
   assert.throws(() => runSchedule('../../etc'), /no schedule/);
   for (const x of [s, t]) removeSchedule(x.id, { reason: 'next test', home });
 });
