@@ -876,7 +876,8 @@ export function worktreeTest(cli) {
   assert.equal(w.branch, 'factory/issue-3');
   assert.ok(fs.existsSync(path.join(w.path, 'package.json')));
   assert.match(cli(['deps', R], '', env2), process.platform === 'darwin' ? /cloned copy-on-write/ : /./);
-  assert.ok(fs.existsSync(path.join(w.path, 'node_modules', 'dep', 'index.js')));
+  // Windows installs instead of cloning (no reflink on NTFS), and this lockfile lists no dependency
+  if (process.platform !== 'win32') assert.ok(fs.existsSync(path.join(w.path, 'node_modules', 'dep', 'index.js')));
   // F checks: the checks.commands rule runs in the worktree on a clean HEAD; exit codes are recorded, output goes to a file.
   assert.throws(() => cli(['checks', R], '', env2), /no checks.commands rule/);
   cli(['rules', 'set', 'acme/wt', 'checks.commands', '["test -f package.json","echo checked-$((40+2))"]', '--reason', 'Actions billing'], '', env2);
