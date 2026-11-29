@@ -59,6 +59,10 @@ export interface FactoryData {
   resumable?: string[];
   /** Per attached project: false when auto-merge is off. */
   autoMerge?: Record<string, boolean>;
+  /** core inbox(): the runs waiting for a person (Inbox.tsx). */
+  inbox?: unknown;
+  /** F ui in the desktop app, whose main process confirms an inbox approve or reject. */
+  desktop?: boolean;
   /** The F ui token. Only set when the page was opened from `F ui`; writes need it. */
   token?: string;
 }

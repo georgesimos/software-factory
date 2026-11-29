@@ -287,3 +287,13 @@
 .web-pl-match label { display: grid; gap: 4px; font-size: var(--sf-text-xs); color: var(--sf-color-ink-3); }
 @media (max-width: 700px) { .web-pl-match fieldset { grid-template-columns: 1fr; } }
 .web-pl-said { margin: 0; font-size: var(--sf-text-sm); color: var(--sf-color-ink-2); } .web-pl-said[data-bad] { color: var(--sf-color-bad); } .web-pl-said code { word-break: break-all; }
+
+/* Inbox: runs that wait for you */
+.web-inbox-list { list-style: none; margin: 0; padding: 0; }
+.web-inbox-list > li { display: grid; gap: var(--sf-space-2); padding: var(--sf-space-3) 0; border-bottom: 1px solid var(--sf-color-line); overflow-wrap: anywhere; }
+.web-inbox-list > li[aria-current] { box-shadow: inset 3px 0 0 var(--sf-color-accent); padding-left: var(--sf-space-3); }
+.web-inbox-h { display: flex; flex-wrap: wrap; gap: var(--sf-space-2); align-items: center; }
+.web-inbox-h time { color: var(--sf-color-ink-3); font-size: var(--sf-text-sm); }
+.web-inbox-t { margin: 0; }
+.web-inbox-why { margin: 0; padding-left: var(--sf-space-5); color: var(--sf-color-ink-2); font-size: var(--sf-text-sm); }
+.web-inbox-acts { display: flex; flex-wrap: wrap; gap: var(--sf-space-3); align-items: center; }

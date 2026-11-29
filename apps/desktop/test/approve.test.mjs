@@ -75,7 +75,7 @@ test('cancel at either box records nothing; a spec.md changed while the dialog w
   const r = stub([1, 1]);
   const again = async (box) => { if (box.buttons?.[1] === 'Approve the spec') { fs.appendFileSync(path.join(runDir(B), 'spec.md'), 'More.\n'); record(B, 'spec', 'awaiting-approval', { spec: 'x' }); } return r.show(box); };
   assert.equal(await approveFromMenu(again), null);
-  assert.match(r.seen.at(-1).detail, /spec changed while the dialog was open: nothing was approved/);
+  assert.match(r.seen.at(-1).detail, /spec changed while it was shown to you: nothing was approved/);
   assert.deepEqual(decided(B), []);
   assert.throws(() => approveSpecDesktop(B, specPending(B).sha, () => ''), /there is no OS user name/);
   assert.deepEqual(decided(B), []);
