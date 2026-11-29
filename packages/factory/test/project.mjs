@@ -98,7 +98,7 @@ export async function projectTest({ uiHandle, read, project: { validateIssues, v
   assert.deepEqual(willEscalate([{ key: 'x', files: ['src/lib/money.ts', 'src/a.ts'] }, { key: 'y', files: ['src/b.ts'] }]), [{ key: 'x', paths: ['src/lib/money.ts'] }]);
 
   // ---- adapter contracts: every registered provider, plus a fake second one added as one file ----
-  const ctxFor = (s) => ({ gh: (...a) => execFileSync(STUB, a, { encoding: 'utf8', env: { ...env, STUB_STATE: s }, stdio: ['ignore', 'pipe', 'pipe'] }), git: (...a) => git(root, ...a) });
+  const ctxFor = (s) => ({ gh: (...a) => execFileSync(process.execPath, [STUB, ...a], { encoding: 'utf8', env: { ...env, STUB_STATE: s }, stdio: ['ignore', 'pipe', 'pipe'] }), git: (...a) => git(root, ...a) });
   const cstub = path.join(root, 'contract-gh'), clone = path.join(root, 'clone');
   fs.mkdirSync(cstub);
   git(root, 'init', '-q', '-b', 'main', clone);

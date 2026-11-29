@@ -699,7 +699,7 @@ export function skillsTest(cli) {
 // Fake HOME with Claude Code + Codex logs, then sync / re-sync / close-elsewhere against the gh + git stubs.
 export function syncTest(cli) {
   const home = path.join(io.dir, 'home'), repoPath = '/work/app';
-  const enc = repoPath.replace(/[^a-zA-Z0-9]/g, '-');
+  const enc = path.resolve(repoPath).replace(/[^a-zA-Z0-9]/g, '-'); // as sync resolves it: D:\\work\\app on Windows
   const put = (p, text) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); };
   put(path.join(home, '.claude/projects', enc, 'a.jsonl'), '{"gitBranch":"dev/feat-a","message":"secret prompt"}\n{"gitBranch":"HEAD"}\n');
   put(path.join(home, '.claude/projects', enc + '--claude-worktrees-wip', 'b.jsonl'), '{"gitBranch":"dev/wip-9"}\n{"gitBranch":"old/merged"}\n{"gitBranch":"dev/squashed"}\n{"gitBranch":"factory/issue-9"}\n');

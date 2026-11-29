@@ -133,7 +133,7 @@ test('the published Artifact embeds the Metrics sheet: aggregates only, no paths
   t.after(() => { io.projects = null; });
   const me = os.userInfo().username, mine = `${me}/${me}#1`; // a profile repo: the owner is the login, which only a known id excuses
   const all = [...events, ev('2026-11-22T09:00:00.000Z', mine, 'intake', 'started', { harness: 'claude-code', sessionId: SID, cwd: `${os.homedir()}/x` }),
-    ev('2026-11-22T09:10:00.000Z', mine, 'spec', 'passed', { harness: 'claude-code', tokens: 300, by: me, host: os.hostname(), sessionId: SID, cwd: CWD })];
+    ev('2026-11-22T09:10:00.000Z', mine, 'spec', 'passed', { harness: 'claude-code', tokens: 300, by: me, host: 'ci-box.example', sessionId: SID, cwd: CWD })]; // a stand-in host: this machine's own, if dotted, rightly makes artifact() refuse the whole page
   fs.writeFileSync(log(), all.map((e) => JSON.stringify(e)).join('\n') + '\n');
   const pub = artifact(), data = JSON.parse(pub.match(/<script type="application\/json" id="data">([^<]*)<\/script>/)[1]), m = data.metricsLog;
   assert.deepEqual(Object.keys(m).sort(), ['', 'acme/a', 'acme/b', `${me}/${me}`]);
@@ -146,7 +146,7 @@ test('the published Artifact embeds the Metrics sheet: aggregates only, no paths
   walk(Object.values(m).flatMap((p) => Object.values(p)).map(({ byDay, byProject, byStage, byAxis, byModel, byHarness, ...x }) => x));
   for (const k of ['run', 'runs', 'id', 'sessionId', 'session', 'cwd', 'by', 'host', 'author']) assert.ok(!keys.has(k), `no ${k} in the sheet`);
   const sheet = JSON.stringify(m);
-  for (const x of [SID, 'secret', CWD, os.homedir(), os.hostname()]) assert.ok(!sheet.includes(x), x);
+  for (const x of [SID, 'secret', CWD, os.homedir(), os.hostname(), 'ci-box.example']) assert.ok(!sheet.includes(x), x);
   assert.ok(!new RegExp(`"by":|[/\\\\]${me}(?![\\w/.-])`).test(sheet.replaceAll(`${me}/${me}`, '')), 'no login outside the project id');
   assert.equal(JSON.parse(page().match(/id="data">([^<]*)</)[1]).metricsLog, undefined, 'F render\'s file, after every record(): no sheet');
   const ctx = { token: 'tok-metrics', port: 4242 };

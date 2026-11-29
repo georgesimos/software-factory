@@ -588,7 +588,7 @@ type RawPage = { runs?: { id: unknown; worktree?: string; sessions?: { cwd?: str
 export function residue(json: string, raw: RawPage, me = machine()) {
   const jsonOf = (x: string) => JSON.stringify(x).slice(1, -1), runs = raw.runs || [], left = [];
   const paths = [me.home, ...Object.values(me.projects).map((p) => p?.path), ...runs.flatMap((r) => [r.worktree, ...(r.sessions || []).map((s) => s.cwd)])];
-  if (paths.some((p) => typeof p === 'string' && p.length > 3 && json.includes(jsonOf(p)))) left.push('a home, clone or worktree path');
+  if (paths.some((p) => typeof p === 'string' && p.length > 3 && (json.includes(jsonOf(p)) || json.includes(p)))) left.push('a home, clone or worktree path'); // raw too: the bundle isn't JSON, so a Windows path there has single backslashes
   const ids = new Set([...Object.keys(me.projects), ...runs.map((r) => String(r.id).split(/[#:@]/)[0]!)]);
   // checked on json itself: a private id stripped below to spare the login check must still refuse the page
   if ([...privateIds(me.projects, runs.map((r) => r.id))].some((id) => new RegExp(String.raw`(?<![\w.\/\\-])${esc(id)}(?![\w.-])`).test(json))) left.push('a project that is not on GitHub');

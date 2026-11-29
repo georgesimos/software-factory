@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { claudeDir, fCmd, fFound, pluginEntry } from '../../core/src/onboard.ts';
+import { claudeDir, fCmd, fFound, pluginEntry, shq } from '../../core/src/onboard.ts';
 
 const ROOT = path.join(import.meta.dirname, '..', '..', '..');
 const json = (f) => JSON.parse(fs.readFileSync(path.join(ROOT, f), 'utf8'));
@@ -82,8 +82,8 @@ test('fCmd finds a plugin-only install through installed_plugins.json, and the l
   assert.equal(fCmd('linux', home, gone, env), 'node ~/.claude/skills/software-factory/factory.mjs');
   const cfg = path.join(d, 'cfg'); fs.mkdirSync(path.join(cfg, 'skills'), { recursive: true }); // CLAUDE_CONFIG_DIR: the linked skill is looked for there too
   fs.symlinkSync(path.join(clone, 'packages', 'factory'), path.join(cfg, 'skills', 'software-factory'), process.platform === 'win32' ? 'junction' : 'dir');
-  assert.equal(fCmd('linux', home, gone, { CLAUDE_CONFIG_DIR: cfg }), `node ${path.join(cfg, 'skills', 'software-factory', 'factory.mjs')}`);
-  assert.equal(fCmd('linux', path.join(d, 'nohome'), gone, { CLAUDE_CONFIG_DIR: cfg }), `node ${path.join(cfg, 'skills', 'software-factory', 'factory.mjs')}`);
+  assert.equal(fCmd('linux', home, gone, { CLAUDE_CONFIG_DIR: cfg }), `node ${shq(path.join(cfg, 'skills', 'software-factory', 'factory.mjs'))}`);
+  assert.equal(fCmd('linux', path.join(d, 'nohome'), gone, { CLAUDE_CONFIG_DIR: cfg }), `node ${shq(path.join(cfg, 'skills', 'software-factory', 'factory.mjs'))}`);
 });
 
 test('pluginEntry treats installed_plugins.json as untrusted: only a software-factory installPath inside <config>/plugins counts', (t) => {
@@ -121,6 +121,6 @@ test('install-skill links into CLAUDE_CONFIG_DIR when set, where fCmd looks; a r
   const r = spawnSync(process.execPath, [entry, 'install-skill'], { encoding: 'utf8', cwd: d, env: { ...process.env, CLAUDE_CONFIG_DIR: 'cfg', FACTORY_DIR: path.join(d, 'state') } });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(fs.realpathSync(path.join(cfg, 'skills', 'software-factory')), fs.realpathSync(path.dirname(entry)));
-  assert.deepEqual(fFound('linux', path.join(d, 'nohome'), entry, { CLAUDE_CONFIG_DIR: cfg }), { cmd: `node ${path.join(cfg, 'skills', 'software-factory', 'factory.mjs')}`, via: 'skill' });
+  assert.deepEqual(fFound('linux', path.join(d, 'nohome'), entry, { CLAUDE_CONFIG_DIR: cfg }), { cmd: `node ${shq(path.join(cfg, 'skills', 'software-factory', 'factory.mjs'))}`, via: 'skill' });
   assert.equal(fFound('linux', path.join(d, 'nohome'), entry, {})?.via, 'self'); // not linked: this file
 });

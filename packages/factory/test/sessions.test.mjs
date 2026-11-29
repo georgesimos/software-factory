@@ -348,7 +348,8 @@ test('#109: a mixed-case run id, a #102 claim at its old path, and a terminal on
   const id = 'Acme/Legacy#1', old = path.join(runDir(id), 'claim.json'); // where #102 wrote it
   claimAt(id, { pid: process.pid, since: procStart(process.pid), launcher: 'start', token: 'old' });
   assert.throws(() => takeClaim(id, 'session'), /already has a running session \(start, pid \d+\)/, 'a live #102 claim still holds the run');
-  assert.throws(() => takeClaim('acme/legacy#1', 'session'), /already has a running session/);
+  // a case-sensitive file system (Linux) finds a #102 claim only under the spelling that wrote it
+  if (fs.existsSync(path.join(runDir('acme/legacy#1'), 'claim.json'))) assert.throws(() => takeClaim('acme/legacy#1', 'session'), /already has a running session/);
   assert.equal(readClaim(id).token, 'old');
   assert.deepEqual(unclaim(id, true), { unclaimed: true, pid: process.pid, launcher: 'start' });
   assert.equal(fs.existsSync(old), false);
@@ -370,6 +371,8 @@ test('statTicks(): the start time from /proc/<pid>/stat, past a command name wit
   assert.equal(statTicks('42 (x)'), undefined);
   if (process.platform === 'linux') assert.match(procStart(process.pid), /^ticks:\d+$/);
 });
+// A start time this process never had, in the kind this OS records (a claim mixing kinds is unsure, so live).
+const REUSED = procStart(process.pid)?.startsWith('ticks:') ? 'ticks:1' : 'Mon Jan  1 00:00:00 2001';
 const claimAt = (id, c) => { fs.mkdirSync(runDir(id), { recursive: true }); fs.writeFileSync(path.join(runDir(id), 'claim.json'), JSON.stringify({ at: new Date().toISOString(), ...c })); };
 test('takeClaim(): one launcher per run across processes; a dead, reused or foreign pid doesn\'t hold it', { skip: process.platform === 'win32' && 'start times are POSIX (ps)' }, () => {
   const id = 'acme/claims#1', file = path.join(runDir(id), 'claim.json');
@@ -379,7 +382,7 @@ test('takeClaim(): one launcher per run across processes; a dead, reused or fore
   assert.throws(() => takeClaim(id, 'session'), /\(start, pid \d+\)/);
   a.release();
   assert.equal(fs.existsSync(file), false);
-  for (const [c, why] of [[{ pid: process.pid, since: 'Mon Jan  1 00:00:00 2001', launcher: 'start' }, 'a reused pid: its start time differs'],
+  for (const [c, why] of [[{ pid: process.pid, since: REUSED, launcher: 'start' }, 'a reused pid: its start time differs'],
     [{ pid: process.pid, since: procStart(process.pid)?.startsWith('ticks:') ? 'ticks:1' : lstartPlus(procStart(process.pid), 60_000), launcher: 'start' }, 'another start time'],
     [{ pid: 999_999_9, since: 'x', launcher: 'start' }, 'no such pid']]) {
     claimAt(id, c);
@@ -459,11 +462,11 @@ test('a claim held in another process refuses launchSession(), startRun() and a 
   assert.throws(() => startRun(id, stubEnv, () => assert.fail('no spawn')), /\(start, pid/, 'closed, but its process is still finishing');
   claimAt(id, { pid: process.pid, launcher: 'start' });
   assert.throws(() => startRun(id, stubEnv, () => assert.fail('no spawn')), /\(start, pid/, 'no start time (Windows): live while the pid is, finished run or not');
-  claimAt(id, { ...other, since: 'Mon Jan  1 00:00:00 2001' }); // that pid, reused since: stale
+  claimAt(id, { ...other, since: REUSED }); // that pid, reused since: stale
   const killed = [], ghost = () => ({ pid: 999_999_9, on() { return this; }, unref() {}, kill() { killed.push(this.pid); } }); // no start time to read
   assert.throws(() => startRun(id, stubEnv, ghost), process.platform === 'win32' ? /x^/ : /could not read the start time of pid 9999999/);
   if (process.platform !== 'win32') assert.deepEqual([killed, readClaim(id)], [[999_999_9], undefined], 'killed, and the claim let go');
-  claimAt(id, { ...other, since: 'Mon Jan  1 00:00:00 2001' }); // that pid, reused since
+  claimAt(id, { ...other, since: REUSED }); // that pid, reused since
   const dead = (file, args, opts) => { opts.stdio.forEach((fd) => assert.equal(typeof fd, 'number')); return { pid: undefined, on() { return this; }, unref() {} }; };
   assert.throws(() => startRun(id, stubEnv, dead), /claude did not start/, 'past the claim: the closed run\'s claim was dropped');
   assert.equal(readClaim(id), undefined, 'no claim left behind');
