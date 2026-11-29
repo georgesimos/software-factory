@@ -251,7 +251,7 @@ export async function main(argv: string[]) {
           if (rest.length !== 2 || !every) throw new Error('usage: schedule add <owner/repo> next|triage --every <15m|1h|daily HH:MM> [--keep-awake]');
           out(addSchedule(rest[0]!, rest[1]!, every, { keepAwake: ka >= 0 })); break; }
         if (run === 'remove') { const reason = at('--reason'); out(removeSchedule(rest[0] ?? '', { reason })); break; }
-        if (run === 'run') { const dir = at('--dir'); if (dir) io.dir = dir; out(runSchedule(rest[0] ?? '')); break; } // the plist names the state dir: its env is PATH and HOME only
+        if (run === 'run') { const dir = at('--dir'); if (dir) io.dir = path.resolve(dir); out(runSchedule(rest[0] ?? '')); break; } // the plist names the state dir: its env is PATH and HOME only
         if (run === 'list' || !run) { out(listSchedules()); break; }
         throw new Error('usage: schedule add|list|remove|run (F help)');
       }
