@@ -23,6 +23,7 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-shome-'));
 const stubEnv = { ...process.env, PATH: [path.join(HERE, 'test', 'bin'), path.dirname(process.execPath)].join(path.delimiter), HOME: home, USERPROFILE: home };
 Object.assign(process.env, { PATH: stubEnv.PATH, HOME: home, USERPROFILE: home }); // detect() and login() spawn from this process's PATH
 const claude = harnesses.find((h) => h.id === 'claude-code');
+const HEADLESS_WIN = process.platform === 'win32' && 'headless claude refuses a .cmd shim on Windows (it needs a native claude.exe), and the stub is a node script';
 const codex = harnesses.find((h) => h.id === 'codex');
 const finished = (s) => new Promise((resolve) => { const ev = []; subscribe(s, (e) => { ev.push(e); if (e.type === 'exit') resolve(ev); }); });
 const LOCAL = 'local_0123abcd-0123-4567-89ab-0123456789ab';
@@ -114,7 +115,7 @@ test('openSession() (F open <id>, POST /api/sessions/open): the desktop app when
   assert.equal(opened.length, 4, 'opened only the desktop links, never while a resume was refused');
 });
 
-test('a spawned harness never inherits the ids of the session F runs in: headless, terminal and sdk', async () => {
+test('a spawned harness never inherits the ids of the session F runs in: headless, terminal and sdk', { skip: HEADLESS_WIN }, async () => {
   const env = { ...stubEnv, CLAUDE_CODE_SESSION_ID: 'outer-1', CLAUDE_CODE_HOST_SESSION_ID: LOCAL };
   const ev = await finished(startSession(claude, { mode: 'headless', prompt: 'x' }, { cwd: home, env }));
   assert.deepEqual(ev.find((e) => e.data?.subtype === 'init').data.parentIds, []);
@@ -132,7 +133,7 @@ test('openDesktop(): only a desktop session id gets the link, and opener() takes
   for (const bad of ['claude://claude.ai/settings', `claude://claude.ai/epitaxy/${LOCAL}x`, `claude://evil.test/epitaxy/${LOCAL}`]) assert.throws(() => opener(bad, 'darwin'), /refusing/, bad);
 });
 
-test('startSession() runs a headless launch and streams NDJSON events, text, stderr and the exit', async () => {
+test('startSession() runs a headless launch and streams NDJSON events, text, stderr and the exit', { skip: HEADLESS_WIN }, async () => {
   const s = startSession(claude, { mode: 'headless', prompt: 'hello there' }, { cwd: home, env: stubEnv, label: 't' });
   const ev = await finished(s);
   assert.equal(ev.find((e) => e.data?.subtype === 'init').data.session_id, 'stub-session');
@@ -149,7 +150,7 @@ test('startSession() runs a headless launch and streams NDJSON events, text, std
   assert.match((await finished(none)).find((e) => e.type === 'error').message, /claude is not installed/);
 });
 
-test('a session killed by a signal ends: exit carries the signal, and stop() is safe before, during and after', async () => {
+test('a session killed by a signal ends: exit carries the signal, and stop() is safe before, during and after', { skip: HEADLESS_WIN }, async () => {
   const s = startSession(claude, { mode: 'headless', prompt: 'x' }, { cwd: home, env: { ...stubEnv, STUB_HANG: '1' }, label: 'hang' });
   await new Promise((r) => { const off = subscribe(s, (e) => { if (e.data?.subtype === 'init') { off(); r(); } }); });
   const end = finished(s);
@@ -192,7 +193,7 @@ test('the command is found on the PATH and PATHEXT the session gets, not this pr
   assert.throws(() => resolveSpec({ cmd: 'claude', args: ['-p'] }, { PATH: 'C:\\other' }, resolve), { code: 'ENOENT', message: 'claude is not installed' }); // never the bare name, which Windows looks up in the current folder first
 });
 
-test('a session keeps at most MAX_BYTES of events and says what it dropped', async () => {
+test('a session keeps at most MAX_BYTES of events and says what it dropped', { skip: HEADLESS_WIN }, async () => {
   const s = startSession(claude, { mode: 'headless', prompt: 'x' }, { cwd: home, env: { ...stubEnv, STUB_BIG: '80' }, label: 'big' }); // ~5 MB
   await finished(s);
   assert.ok(s.events.reduce((n, e) => n + JSON.stringify(e).length, 0) <= MAX_BYTES);
@@ -262,7 +263,7 @@ test('resumeFor(): only a still-active run whose last event the stopped session 
   assert.equal(budgetLeft({ usd: COST_CAP * 0.9, tokens: TOKEN_CAP / 2 }), COST_CAP - COST_CAP * 0.9);
 });
 
-test('the newest session of a run it may resume is kept (emptied) when finished sessions are pruned', async () => {
+test('the newest session of a run it may resume is kept (emptied) when finished sessions are pruned', { skip: HEADLESS_WIN }, async () => {
   const keep = startSession(claude, { mode: 'headless', prompt: 'x' }, { cwd: home, env: { ...stubEnv, STUB_HANG: '1' }, label: 'acme/app#77' });
   await new Promise((r) => { const off = subscribe(keep, (e) => { if (e.data?.subtype === 'init') { off(); r(); } }); });
   const end = finished(keep); keep.stop(); await end;
@@ -284,7 +285,7 @@ test('launchSession(): a run left active by a stopped session resumes that harne
   assert.throws(() => launchSession({ repo: 'acme/app', issue: 10 }, stubEnv), /active run/, 'it exited 0: the run is active for its own reasons');
 });
 
-test('startRun() (F start, POST /api/runs): launchSession\'s checks, then a detached headless run that logs to the run\'s folder', async () => {
+test('startRun() (F start, POST /api/runs): launchSession\'s checks, then a detached headless run that logs to the run\'s folder', { skip: process.platform === 'win32' && 'the stub runs under a cmd.exe shim there' }, async () => {
   for (const [x, re] of [[undefined, /owner\/repo#N/], ['acme/app 7', /owner\/repo#N/], ['acme/app#7; rm -rf ~', /owner\/repo#N/], ['acme/nope#7', /not attached/], ['acme/app#0', /positive issue number/]])
     assert.throws(() => startRun(x, stubEnv, () => assert.fail('no spawn')), re, String(x));
   record('acme/app#40', 'approve', 'escalated', {});
@@ -462,6 +463,7 @@ test('a claim held in another process refuses launchSession(), startRun() and a 
   assert.throws(() => startRun(id, stubEnv, () => assert.fail('no spawn')), /\(start, pid/, 'closed, but its process is still finishing');
   claimAt(id, { pid: process.pid, launcher: 'start' });
   assert.throws(() => startRun(id, stubEnv, () => assert.fail('no spawn')), /\(start, pid/, 'no start time (Windows): live while the pid is, finished run or not');
+  if (process.platform === 'win32') return; // start times are POSIX (ps): Windows checks a claim by pid alone, so a reused one still holds
   claimAt(id, { ...other, since: REUSED }); // that pid, reused since: stale
   const killed = [], ghost = () => ({ pid: 999_999_9, on() { return this; }, unref() {}, kill() { killed.push(this.pid); } }); // no start time to read
   assert.throws(() => startRun(id, stubEnv, ghost), process.platform === 'win32' ? /x^/ : /could not read the start time of pid 9999999/);
@@ -488,7 +490,7 @@ test('a session started here claims under its harness\'s pid, so a harness the a
   end = finished(t); t.stop(); await end;
 });
 
-test('a start resumes from the newest F start log that wrote the run\'s last event, not just the newest log', () => {
+test('a start resumes from the newest F start log that wrote the run\'s last event, not just the newest log', { skip: process.platform === 'win32' && 'the stub runs under a cmd.exe shim there' }, () => {
   const id = 'acme/app#66', dir = runDir(id), now = Date.now(), stamp = (t) => new Date(t).toISOString().replace(/[:.]/g, '-');
   fs.mkdirSync(dir, { recursive: true });
   const log = (t0, t1, sid) => { const f = path.join(dir, `headless-${stamp(t0)}.log`); fs.writeFileSync(f, sid ? JSON.stringify({ type: 'system', subtype: 'init', session_id: sid }) + '\n' : 'no init\n'); fs.utimesSync(f, new Date(t1), new Date(t1)); };
@@ -501,7 +503,7 @@ test('a start resumes from the newest F start log that wrote the run\'s last eve
   assert.deepEqual(calls[0].slice(0, 2), ['--resume', 'old-sess']);
 });
 
-test('#105: an F start\'s clean exit is its log\'s last JSON line, past stderr and a long result; a killed one is resumable()', () => {
+test('#105: an F start\'s clean exit is its log\'s last JSON line, past stderr and a long result; a killed one is resumable()', { skip: process.platform === 'win32' && 'the stub runs under a cmd.exe shim there' }, () => {
   const now = Date.now(), stamp = (t) => new Date(t).toISOString().replace(/[:.]/g, '-');
   const log = (id, lines, payload = {}) => {
     fs.mkdirSync(runDir(id), { recursive: true });
@@ -644,7 +646,7 @@ function fakePty(spawnError, pid) {
       _agent: { _useConpty: true, _useConptyDll: false, _pty: 1, _inSocket: {}, _outSocket: {}, _ptyNative: { kill: () => exit({ exitCode: null }) }, _conoutSocketWorker: { dispose() {} } } }; // on win32 closePty's close ends the child
   } };
 }
-test('terminalSession(): a person\'s own harness in the desktop app\'s pane, in the attached clone or the run\'s worktree', async () => {
+test('terminalSession(): a person\'s own harness in the desktop app\'s pane, in the attached clone or the run\'s worktree', { skip: process.platform === 'win32' && 'the stub runs under a cmd.exe shim there' }, async () => {
   const clone = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-tclone-')), wt = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-twt-'));
   saveProject('acme/term', clone);
   fs.mkdirSync(path.dirname(wtFile('acme/term#92')), { recursive: true }); fs.writeFileSync(wtFile('acme/term#92'), JSON.stringify({ path: wt }));
@@ -684,7 +686,7 @@ test('terminalSession(): a person\'s own harness in the desktop app\'s pane, in 
 
 const fakeSdk = (fail, result = { type: 'result', subtype: 'success' }) => ({ rec: {}, async *query(q) { this.rec.q = q; yield { type: 'system', subtype: 'init', session_id: 'sdk-1' }; if (fail) throw new Error('boom'); if (result) yield result; } });
 
-test('terminal mode: a pseudo-terminal from the host, with input and resize through /api/sessions/input', async () => {
+test('terminal mode: a pseudo-terminal from the host, with input and resize through /api/sessions/input', { skip: process.platform === 'win32' && 'the stub runs under a cmd.exe shim there' }, async () => {
   const pty = fakePty();
   const s = startSession(claude, { mode: 'terminal', resume: 'abc' }, { cwd: home, env: stubEnv, modules: { [PTY]: pty } });
   await new Promise((r) => setTimeout(r, 20));
