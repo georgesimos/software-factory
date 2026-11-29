@@ -617,7 +617,7 @@ export function skillsTest(cli) {
   assert.deepEqual(by('tk:hunter').runner, { use: 'provider', harness: 'claude-code', name: 'tk:hunter' });
   assert.deepEqual(by('tk:review-pr').runner, { use: 'skill', name: 'tk:review-pr' });
   assert.equal(by('design:accessibility-review').group, 'plugin: design');
-  assert.deepEqual(by('find-skills').runner, { use: 'brief', path: '~/.agents/skills/find-skills/SKILL.md' });
+  assert.deepEqual(by('find-skills').runner, { use: 'brief', path: path.join('~', '.agents', 'skills', 'find-skills', 'SKILL.md') });
   assert.equal(cat.global.filter((e) => e.name === 'house-review').length, 1);
   assert.equal(cat.global.find((e) => e.source === 'yours').runner.path, path.join(io.dir, 'briefs/a11y.md'));
   assert.deepEqual(cat.projects['acme/kit'].map((e) => e.name).sort(), ['kit-review', 'pj:pjs']);

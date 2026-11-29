@@ -27,7 +27,7 @@ const typed = (p) => /Type (\S+) to add it/.exec(p)[1]; // what you type at the 
 const posix = { skip: process.platform === 'win32' && 'launchd, getuid and the shebang stubs are POSIX only' };
 const mine = () => ({ pid: process.pid, since: procStart(process.pid) }); // a live holder: this process
 
-test('the plist: argv to F schedule run, an env of HOME and PATH only, the interval, logs in the state dir', () => {
+test('the plist: argv to F schedule run, an env of HOME and PATH only, the interval, logs in the state dir', posix, () => {
   const at = { node: '/opt/node/bin/node', factory: '/src/sf/packages/factory/factory.mjs', dir: '/state', home: '/Users/u', PATH: '/opt/node/bin:/usr/bin:/bin' };
   assert.equal(plist({ id: '0a1b2c3d', every: '1h' }, at), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
