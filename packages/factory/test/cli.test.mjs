@@ -265,7 +265,7 @@ export function onboardTest(cli) {
     assert.equal(again.projects['acme/app'].autoMerge, false); // ...and keeps the project's settings
     assert.equal(again.rules['acme/app'].policy.ci.value, 'skip');
     const txt = cli(['onboard'], '', { FACTORY_DIR: io.dir, HOME: home, USERPROFILE: home, PATH: process.env.PATH });
-    for (const re of [/✓ acme\/app {2}/, /acme\/app: web, desktop/, /acme\/app: ci="skip", checks\.commands=\["pnpm test"\] {3}auto-merge off/, hooks().create ? /Create from an idea: .*factory\.mjs new/ : /Create from an idea: coming soon/]) assert.match(txt, re);
+    for (const re of [/✓ acme\/app {2}/, /acme\/app: web, desktop/, /acme\/app: ci="skip", checks\.commands=\["pnpm test"\] {3}auto-merge off/, hooks().create ? /Create from an idea: .*factory\.mjs"? new/ : /Create from an idea: coming soon/]) assert.match(txt, re);
     assert.deepEqual(JSON.parse(cli(['onboard', 'ship', 'default', 'mobile'], '', { FACTORY_DIR: io.dir })), { ship: ['mobile'] });
     assert.throws(() => cli(['onboard', 'ship', 'default', 'tv'], '', { FACTORY_DIR: io.dir }), /web\|mobile\|desktop/);
     // An onboard.json from before desktop replaced database still loads: the stored database is dropped on read and on the next write.
