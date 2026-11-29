@@ -15,8 +15,8 @@ import type { FactoryEvent, Run } from './types.ts';
 export const dashboard: { render: () => unknown } = { render: () => undefined }; // server.ts sets render(), which returns the page's path
 
 // One mutable object, not `let`s: once code moves into packages, an importer cannot reassign a binding (docs/plans/split.md S1): where F reads and writes, and which binaries it runs.
-// gh/git are overridable only so the self-test can stub GitHub; projects: demo and test point it at fixture transcripts.
-export const io: { dir: string; gh: string; git: string; projects: string | null } = { dir: process.env.FACTORY_DIR || path.join(os.homedir(), '.claude', 'factory'), gh: process.env.FACTORY_GH || 'gh', git: process.env.FACTORY_GIT || 'git', projects: null };
+// gh/git/launchctl are overridable only so the self-test can stub GitHub and launchd; projects: demo and test point it at fixture transcripts.
+export const io: { dir: string; gh: string; git: string; launchctl: string; projects: string | null } = { dir: process.env.FACTORY_DIR || path.join(os.homedir(), '.claude', 'factory'), gh: process.env.FACTORY_GH || 'gh', git: process.env.FACTORY_GIT || 'git', launchctl: process.env.FACTORY_LAUNCHCTL || '/bin/launchctl', projects: null };
 export const REAL_DIR = path.resolve(os.homedir(), '.claude', 'factory'); // at load: tests swap HOME in-process later
 // Every state-dir path goes through here, so no test (FACTORY_TEST) can read or write the real ~/.claude/factory.
 export const stateDir = () => {
