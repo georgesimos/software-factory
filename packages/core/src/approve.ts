@@ -21,7 +21,7 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 /** GitHub Issues approves through its trusted comments; every other tracker (or a broken config) needs F approve. */
 const ownChannel = (repo: string) => { try { return trackerOf(repo) === 'github-issues'; } catch { return false; } };
 /** A tracker item's run (owner/repo#N) off GitHub Issues; F sync's imports of branches (owner/repo:branch) are not specced. */
-const needsF = (run: string) => { try { return !ownChannel(parseRun(run).repo); } catch { return false; } };
+export const needsF = (run: string) => { try { return !ownChannel(parseRun(run).repo); } catch { return false; } };
 /** Control characters (C0 and C1, keeping tab and newline) out of what goes to the terminal: an item's title or spec can't move the cursor or retitle the window. */
 export const clean = (s: string) => s.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, ''); // and bidi, zero-width, soft-hyphen and line/paragraph separator marks, which can reorder or hide what the spec says
 
@@ -58,6 +58,7 @@ export function specApproved(run: string, p: { spec?: unknown }) {
   const ASK = 'record "spec awaiting-approval" again, so the user can approve this one with F approve';
   const [why, next] = !asked ? ['it was never put to you', `record "spec awaiting-approval", then the user runs F approve ${run} in their own terminal`]
     : !said ? ['you have not approved it', `the user runs F approve ${run} in their own terminal`]
+    : said.decision !== 'approve' ? ['you rejected it', 'record "intake rejected" with the reason, or put a new spec to the user with "spec awaiting-approval"']
     : used ? ['that approval was already used', ASK]
     : !asked.specSha || said.specSha !== asked.specSha || current(run) !== asked.specSha ? ['DIR/spec.md is not the spec you approved', `put back the approved spec.md, or ${ASK}`]
     : p.spec !== undefined && p.spec !== asked.spec ? ['it is not the spec you approved', 'pass the approved spec line, or none'] : [null, null];
@@ -97,6 +98,7 @@ export function ttyAsk(prompt: string) {
   } finally { fs.closeSync(i); fs.closeSync(o); }
 }
 
+const MAX_REASONS = 10, MAX_REASON = 200;
 /** What F approve puts to the user for a run, after every refusal F approve makes (an agent session, a GitHub Issues item, a
  *  run not waiting, an approved spec, a spec.md changed since the ask). The desktop dialog shows the same. */
 export function specPending(run: string) {
@@ -108,34 +110,47 @@ export function specPending(run: string) {
   const { asked, said } = pending(r); // awaiting-approval: the outcome comes from that event
   const { text, sha: h } = specOf(run);
   if (asked!.specSha !== h) throw new Error(`${run}'s DIR/spec.md changed after it was put to you${said ? ' and approved' : ''}: the run records "spec awaiting-approval" again, then you approve that`);
-  if (said) throw new Error(`${run}'s spec is already approved: the run goes on with "spec passed"`);
-  return { run, title: clean(r.title ?? ''), spec: clean(text), sha: h, code: h.slice(0, 7), reasons: (asked!.reasons as string[] | undefined ?? []).map((x) => clean(String(x))) };
+  if (said) throw new Error(said.decision === 'approve' ? `${run}'s spec is already approved: the run goes on with "spec passed"` : `${run}'s spec is already rejected: the run records "intake rejected"`);
+  // title and reasons are one line each, capped, and shown after the spec: a recorded reason can't fake a spec block above the real one
+  const reasons = (Array.isArray(asked!.reasons) ? asked!.reasons : []).slice(0, MAX_REASONS).map((x) => line(x).slice(0, MAX_REASON));
+  return { run, title: line(r.title ?? '').slice(0, MAX_REASON), spec: clean(text), sha: h, code: h.slice(0, 7), reasons };
 }
 
 /** The local items' specs waiting for approval: what the desktop app's Run → Approve… lists. Never a GitHub Issues run. */
 export const awaitingSpecs = () => Object.values(derive(read()))
   .filter((r) => r.outcome === 'awaiting-approval' && needsF(r.id) && !pending(r).said).map((r) => ({ run: r.id, title: clean(r.title ?? '') }));
 
-/** F approve RUN: yours only (refused in an agent session), typed at your terminal, for the spec a local item's run is waiting on. */
-export function approveSpec(run: string, ask: (prompt: string) => string = ttyAsk) {
+export type SpecDecision = 'approve' | 'reject';
+const DONE = { approve: 'approved', reject: 'rejected' } as const;
+
+/** F approve RUN [--reject]: yours only (refused in an agent session), typed at your terminal, for the spec a local item's run is waiting on. */
+export function approveSpec(run: string, ask: (prompt: string) => string = ttyAsk, decision: SpecDecision = 'approve') {
   const p = specPending(run);
-  const typed = ask(`${run}: ${p.title}\n\nSpec (DIR/spec.md):\n${p.spec}\n\nWhy it waits: ${p.reasons.join('; ') || '-'}\n\nType ${p.code} to approve this spec (anything else cancels): `);
-  if (typed.trim() !== p.code) throw new Error('not approved: what you typed did not match');
-  const who = whoami('approving a spec');
-  record(run, 'spec', 'decided', { decision: 'approve', by: who.by, via: who.via, specSha: p.sha });
-  return { run, decision: 'approve', by: who.by, via: who.via };
+  const typed = ask(`${run}: ${p.title}\n\nSpec (DIR/spec.md):\n${p.spec}\n\nWhy it waits: ${p.reasons.join('; ') || '-'}\n\nType ${p.code} to ${decision} this spec (anything else cancels): `);
+  if (typed.trim() !== p.code) throw new Error(`not ${DONE[decision]}: what you typed did not match`);
+  return decideSpec(run, p.sha, decision);
 }
 
-/** The desktop app's Run → Approve…, once its dialog was confirmed for the spec with hash `sha` (local-first §2.2 step 3): the
- *  checks again (the log may have moved while the dialog was open), then the same record, by the OS user, unverified. */
-export function approveSpecDesktop(run: string, sha: string, user = () => os.userInfo().username) {
+/** The desktop app's Run → Approve…, once its dialog was confirmed for the spec with hash `sha` (local-first §2.2 step 3). By the OS
+ *  user, unverified: no gh call on Electron's main thread, and a gh that is logged in but offline can't block an approval. */
+export const approveSpecDesktop = (run: string, sha: string, user = () => os.userInfo().username) => decideSpec(run, sha, 'approve', { channel: 'desktop', user });
+
+/** The one writer of a spec decision: F approve, the desktop's Run → Approve… and its inbox. Every check specPending makes,
+ *  again (the log may have moved while a prompt was open), for exactly the spec that was shown (`sha`). `ask`, when given, is
+ *  the typed confirmation: the run's project, as F automerge on asks. Who decided: at the terminal, whoami's gh login, else the OS
+ *  user (via local); from the desktop (channel), the OS user (via local) always. */
+export function decideSpec(run: string, sha: string, decision: SpecDecision, { channel, user, ask }: { channel?: 'desktop'; user?: () => string; ask?: (prompt: string) => string } = {}) {
+  if (!Object.hasOwn(DONE, decision)) throw new Error('decision must be approve|reject');
   const p = specPending(run);
-  if (p.sha !== sha) throw new Error(`${run}'s spec changed while the dialog was open: nothing was approved`);
-  const by = user();
-  if (!LOCAL_BY.test(by)) throw new Error('cannot tell who is approving a spec: there is no OS user name');
-  // via 'local' as whoami's OS user: unverified everywhere, and scrubbed from a published page (isLocal); channel says where.
-  record(run, 'spec', 'decided', { decision: 'approve', by, via: 'local', channel: 'desktop', specSha: sha });
-  return { run, decision: 'approve', by, via: 'local', channel: 'desktop' };
+  if (p.sha !== sha) throw new Error(`${run}'s spec changed while it was shown to you: nothing was ${DONE[decision]}`);
+  const { repo } = parseRun(run);
+  if (ask && ask(`Type ${repo} to ${decision} this spec: `).trim() !== repo) throw new Error(`not ${DONE[decision]}: what you typed did not match ${repo}`);
+  const doing = `${decision === 'approve' ? 'approving' : 'rejecting'} a spec`, by = channel ? (user ?? (() => os.userInfo().username))() : '';
+  if (channel && !LOCAL_BY.test(by)) throw new Error(`cannot tell who is ${doing}: there is no OS user name`);
+  const who: { by: string; via: string } = channel ? { by, via: 'local' } : whoami(doing, user && { user });
+  // channel says where; a via 'local' OS user is unverified everywhere, and scrubbed from a published page (isLocal)
+  record(run, 'spec', 'decided', { decision, by: who.by, via: who.via, ...(channel && { channel }), specSha: sha });
+  return { run, decision, by: who.by, via: who.via, ...(channel && { channel }) };
 }
 
 /** F approve RUN --merge (local-first §3): yours only, typed at your terminal, for the reviewed commit a run's merge waits on (F merge

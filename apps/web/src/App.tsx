@@ -2,6 +2,7 @@ import { Button, Dot, EmptyState, IconButton, Kbd, Sheet, Skeleton, Tabs, ThemeT
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Board, runHref } from './Board.tsx';
 import { loadData, post, projectsOf, CAP, COST_CAP, type FactoryData } from './data.ts';
+import { InboxSheet, inboxOf } from './Inbox.tsx';
 import { MetricsSheet } from './Metrics.tsx';
 import { LiveSessions } from './Live.tsx';
 import { Panel } from './Panel.tsx';
@@ -84,12 +85,16 @@ function Shell({ data, patch, refresh }: { data: FactoryData; patch: (p: Partial
   const [pipelinesOpen, setPipelinesOpen] = useState(false);
   // Nothing yet (no project, run or idea): set up first, unless it was closed in this tab. Data without a projects list never opens it.
   const [liveOpen, setLiveOpen] = useState(false);
+  const [inboxOpen, setInboxOpen] = useState(false);
   const [setupOpen, setSetupOpen] = useState(() => Array.isArray(data.projects) && !projects.length && session('sf.onboardClosed') !== '1');
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 60_000); return () => clearInterval(t); }, []); // "Updated 3m ago" stays true
   useEffect(restoreView, []); // after a 10 s re-read of F render's file: after the panel's own focus effect, as a parent's runs last
   const byId = new Map(data.runs.map((r) => [r.id, r]));
   const sel = byId.get(hash) ?? null;
+  const inboxAt = hash.startsWith('inbox:') ? hash.slice(6) : null; // the desktop app's notification opens the inbox at its run
+  const inbox = inboxOf(data.inbox);
+  const closeInbox = () => { setInboxOpen(false); if (inboxAt !== null) { history.replaceState(null, '', location.pathname + location.search); setHash(''); } };
   const runs = data.runs.filter((r) => !project || repoOf(r.id) === project);
   const shown = wide && !collapsed && (!!sel || runs.length > 0);
 
@@ -135,6 +140,7 @@ function Shell({ data, patch, refresh }: { data: FactoryData; patch: (p: Partial
         {mx ? <Button size="sm" variant="ghost" className="web-mx-top" aria-haspopup="dialog" title="Token burn, cost and outcomes over time" onClick={() => setMetricsOpen(true)}>Metrics</Button> : null}
         {pl ? <Button size="sm" variant="ghost" className="web-pl-top" aria-haspopup="dialog" title="The steps each issue goes through" onClick={() => setPipelinesOpen(true)}>Pipelines</Button> : null}
         {data.skills ? <Button size="sm" variant="ghost" aria-haspopup="dialog" title="Who runs each step" onClick={() => setSkillsOpen(project || 'default')}>Skills</Button> : null}
+        {Array.isArray(data.inbox) ? <Button size="sm" variant={inbox.length ? 'secondary' : 'ghost'} aria-haspopup="dialog" title="Runs that wait for you" onClick={() => setInboxOpen(true)}>Inbox{inbox.length ? ` (${inbox.length})` : ''}</Button> : null}
         {token ? <Button size="sm" variant="ghost" className="web-live-top" aria-haspopup="dialog" title="Sessions this app started, and terminals" onClick={() => setLiveOpen(true)}>Sessions</Button> : null}
         <Button size="sm" variant="ghost" aria-haspopup="dialog" title="Set up the factory" onClick={() => setSetupOpen(true)}>Set up</Button>
         <ThemeToggle />
@@ -171,6 +177,7 @@ function Shell({ data, patch, refresh }: { data: FactoryData; patch: (p: Partial
       {data.skills ? <SkillsSheet open={!!skillsOpen} onClose={() => setSkillsOpen(false)} skills={data.skills} harnesses={data.harnesses} token={data.token} scope={skillsOpen || project} fCmd={data.fCmd ?? undefined} onSaved={(skills) => patch({ skills })} /> : null}
       {pipelinesOpen ? <PipelinesSheet open onClose={() => setPipelinesOpen(false)} data={data} project={project} onSaved={(skills) => patch({ skills })} refresh={refresh} /> : null}
       {mx ? <MetricsSheet open={metricsOpen} onClose={() => setMetricsOpen(false)} token={data.token} metricsLog={data.metricsLog} generated={data.generated} projects={projects} project={project} /> : null}
+      {Array.isArray(data.inbox) ? <InboxSheet open={inboxOpen || inboxAt !== null} onClose={closeInbox} items={inbox} token={token} desktop={data.desktop} at={inboxAt} /> : null}
       {token ? <LiveSessions open={liveOpen} onClose={() => setLiveOpen(false)} token={token} repos={Array.isArray(data.projects) ? data.projects : []} terminal={data.terminal} /> : null}
       {wide ? null : <Sheet open={!!sel} onClose={close} title={sel?.id ?? 'Run'}>{sel ? detail(sel) : null}</Sheet>}
     </>
