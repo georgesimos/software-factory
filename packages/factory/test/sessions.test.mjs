@@ -1024,7 +1024,7 @@ test('codex sdk mode: never on a run (no pid for its claim); off a run, a thread
   assert.equal(sdk.rec.opts, undefined, 'nothing loaded or spawned');
   const s = go({});
   const ev = await finished(s);
-  assert.deepEqual([sdk.rec.how, sdk.rec.thread, sdk.rec.prompt, sdk.rec.opts.env.CLAUDE_CODE_SESSION_ID, sdk.rec.opts.codexPathOverride], ['start', { sandboxMode: 'read-only', approvalPolicy: 'never', workingDirectory: home }, 'hi', undefined, path.join(HERE, 'test', 'bin', 'codex')], 'the codex on the session\'s PATH, as an absolute path');
+  assert.deepEqual([sdk.rec.how, sdk.rec.thread, sdk.rec.prompt, sdk.rec.opts.env.CLAUDE_CODE_SESSION_ID, sdk.rec.opts.codexPathOverride], ['start', { sandboxMode: 'read-only', approvalPolicy: 'never', workingDirectory: home }, 'hi', undefined, process.platform === 'win32' ? undefined : path.join(HERE, 'test', 'bin', 'codex')], 'the codex on the session\'s PATH, as an absolute path (on Windows the stub is an npm .cmd shim: the SDK finds its own)');
   assert.deepEqual([s.harnessSession, ev.filter((e) => e.type === 'event').length, ev.at(-1).code], ['th-1', 3, 0]);
   await finished(go({ resume: 'th-1' }));
   assert.deepEqual([sdk.rec.how, sdk.rec.id, sdk.rec.thread.sandboxMode], ['resume', 'th-1', 'read-only']);
