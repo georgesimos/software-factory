@@ -17,7 +17,8 @@ export interface InboxItem {
   since: string;
   /** a local item's spec, unanswered: the desktop app may approve or reject it. A GitHub Issues spec is answered on the issue. */
   approvable: boolean;
-  /** run + state + since: one notification per wait, so a run that waits again is new */
+  /** run + state: what a notification is deduped by. Not since: deciding escalate and then recording it, or F comment asking
+   *  again for the spec it posted, is the same wait. A run that leaves the inbox and waits again is new (the desktop forgets it). */
   key: string;
 }
 
@@ -53,7 +54,7 @@ export function inbox(runs: Run[]): InboxItem[] {
     const w = waiting(r);
     if (!w) continue;
     const findings = Object.entries(r.reviews?.[r.iteration] ?? {}).flatMap(([axis, x]) => (x.findings ?? []).filter(blocking).map((f) => text(`${axis}: ${f.issue}`)));
-    out.push({ run: r.id, title: text(r.title), ...(https(r.url) && { url: r.url }), ...(https(r.pr) && { pr: r.pr }), ...w, findings: w.state === 'awaiting-approval' || w.state === 'needs-info' ? [] : findings, key: `${r.id}|${w.state}|${w.since}` });
+    out.push({ run: r.id, title: text(r.title), ...(https(r.url) && { url: r.url }), ...(https(r.pr) && { pr: r.pr }), ...w, findings: w.state === 'awaiting-approval' || w.state === 'needs-info' ? [] : findings, key: `${r.id}|${w.state}` });
   }
   return out.sort((a, b) => Date.parse(a.since) - Date.parse(b.since));
 }

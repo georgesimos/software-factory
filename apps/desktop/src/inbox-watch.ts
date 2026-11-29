@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { line } from '../../../packages/core/src/approve.ts';
 import type { InboxItem } from '../../../packages/core/src/inbox.ts';
 
 // What the desktop app posts when a run newly waits for you, and when it looks. No Electron here (inbox-ui.ts wires it), so
-// node --test drives it with a fake Notification. Seen waits (inbox()'s key: run, state, since) persist in the app's own data
+// node --test drives it with a fake Notification. Its text is the run's (untrusted): one line, without control or bidi
+// characters. Seen waits (inbox()'s key: run and state) persist in the app's own data
 // dir, so a restart posts nothing it already did. With no file yet (first launch, or a new FACTORY_DIR) it only remembers:
 // a first launch on a busy factory would otherwise post every old wait at once.
 export interface Note { title: string; body: string; run?: string }
@@ -12,8 +14,8 @@ const MANY = 3;
 
 /** The notifications for items not seen before: one each, or one summary when more than MANY arrive at once. */
 export function notesFor(fresh: InboxItem[]): Note[] {
-  if (fresh.length > MANY) return [{ title: `${fresh.length} runs wait for you`, body: fresh.map((i) => i.run).slice(0, 5).join(', ') + (fresh.length > 5 ? ', …' : '') }];
-  return fresh.map((i) => ({ title: `${i.run} ${SAID[i.state]}`, body: [i.title, i.why[0]].filter(Boolean).join(' · ').slice(0, 200), run: i.run }));
+  if (fresh.length > MANY) return [{ title: `${fresh.length} runs wait for you`, body: line(fresh.map((i) => i.run).slice(0, 5).join(', ') + (fresh.length > 5 ? ', …' : '')) }];
+  return fresh.map((i) => ({ title: line(`${i.run} ${SAID[i.state]}`), body: line([i.title, i.why?.[0]].filter(Boolean).join(' · ')).slice(0, 200), run: i.run }));
 }
 
 const readSeen = (file: string) => { try { const x = JSON.parse(fs.readFileSync(file, 'utf8')); return Array.isArray(x) ? new Set(x.map(String)) : null; } catch { return null; } };

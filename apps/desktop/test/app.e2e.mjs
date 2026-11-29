@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { _electron } from 'playwright-core';
 
 const APP = path.join(import.meta.dirname, '..');
@@ -34,7 +35,7 @@ fs.writeFileSync(pj, JSON.stringify({ ...(fs.existsSync(pj) ? JSON.parse(fs.read
 const LOCAL = 'local/e2e#1';
 execFileSync(process.execPath, ['--input-type=module', '-e', `
   import fs from 'node:fs'; import path from 'node:path';
-  const { record, runDir } = await import(${JSON.stringify(path.join(FACTORY, '..', 'core', 'src', 'log.ts'))});
+  const { record, runDir } = await import(${JSON.stringify(pathToFileURL(path.join(FACTORY, '..', 'core', 'src', 'log.ts')).href)});
   record(${JSON.stringify(LOCAL)}, 'intake', 'started', { title: 'Local copy' });
   fs.mkdirSync(runDir(${JSON.stringify(LOCAL)}), { recursive: true });
   fs.writeFileSync(path.join(runDir(${JSON.stringify(LOCAL)}), 'spec.md'), '# Goal\\n\\nFix the copy.\\n');

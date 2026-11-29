@@ -50,17 +50,19 @@ test('inbox(): escalated, a spec waiting for approval, needs-info and a gate sen
   assert.equal(e.title, 'Fix checkout', 'no bidi or control characters');
   assert.deepEqual(e.why, ['security failed', 'loop cap 3 reached']);
   assert.deepEqual(e.findings, ['security: token logged in plain text'], 'open findings only, one line each, cleaned');
-  assert.deepEqual([e.url, e.pr, e.approvable, e.key], ['https://github.com/acme/shop/issues/1', 'https://github.com/acme/shop/pull/9', false, `${E}|escalated|${at(7)}`]);
+  assert.deepEqual([e.url, e.pr, e.approvable, e.key], ['https://github.com/acme/shop/issues/1', 'https://github.com/acme/shop/pull/9', false, `${E}|escalated`]);
   assert.deepEqual(got.find((i) => i.run === N).why, ['Which page?', 'How slow?']);
   assert.equal(got.find((i) => i.run === N).url, undefined, 'only https links');
   assert.deepEqual(got.find((i) => i.run === A).approvable, false, 'a GitHub Issues spec is answered on the issue');
   assert.deepEqual(got.find((i) => i.run === G).why, ['budget reached ($6, 1 tokens, reported)']);
   // decided escalate, not yet recorded escalated: waits already. A later decision or a merge takes it off.
-  assert.deepEqual(list([ev(E, 0, 'intake', 'started'), ev(E, 1, 'approve', 'decided', { action: 'escalate', reasons: ['x'] })]).map((i) => i.state), ['escalated']);
+  const decidedOnly = [ev(E, 0, 'intake', 'started'), ev(E, 1, 'approve', 'decided', { action: 'escalate', reasons: ['x'] })];
+  assert.deepEqual(list(decidedOnly).map((i) => [i.state, i.key]), [['escalated', `${E}|escalated`]]);
+  assert.deepEqual(list([...decidedOnly, ev(E, 2, 'approve', 'escalated')]).map((i) => [i.key, i.since]), [[`${E}|escalated`, at(2)]], 'recorded escalated: the same wait, one notification');
   assert.deepEqual(list([...events.filter((x) => x.run === E), ev(E, 9, 'approve', 'merged', { by: 'human' })]), []);
-  // waiting again after a resume is a new wait, with a new key
+  // waiting again after a resume: the same key, a new since (the desktop notifies again: the run left its list in between)
   const again = list([...events.filter((x) => x.run === N), ev(N, 5, 'intake', 'started'), ev(N, 8, 'intake', 'needs-info', { questions: ['And on mobile?'] })]);
-  assert.deepEqual(again.map((i) => [i.key, i.why]), [[`${N}|needs-info|${at(8)}`, ['And on mobile?']]]);
+  assert.deepEqual(again.map((i) => [i.key, i.since, i.why]), [[`${N}|needs-info`, at(8), ['And on mobile?']]]);
   assert.deepEqual(inbox([{ ...derive(events)[E], archived: true }]), [], 'an archived summary is finished');
 });
 

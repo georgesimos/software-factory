@@ -9,10 +9,10 @@ const data = normData(state as unknown as FactoryData);
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); history.replaceState(null, '', '/'); });
 const ago = (min: number) => new Date(Date.now() - min * 60e3).toISOString();
 const items: InboxItem[] = [
-  { run: 'local/app#1', state: 'awaiting-approval', title: 'Pricing copy', why: ['author association "NONE" is not trusted'], findings: [], since: ago(90), approvable: true, key: 'local/app#1|awaiting-approval|x' },
-  { run: 'acme/shop#2', state: 'awaiting-approval', title: 'Payments', why: [], findings: [], since: ago(30), approvable: false, url: 'https://github.com/acme/shop/issues/2', key: 'acme/shop#2|awaiting-approval|x' },
+  { run: 'local/app#1', state: 'awaiting-approval', title: 'Pricing copy', why: ['author association "NONE" is not trusted'], findings: [], since: ago(90), approvable: true, key: 'local/app#1|awaiting-approval' },
+  { run: 'acme/shop#2', state: 'awaiting-approval', title: 'Payments', why: [], findings: [], since: ago(30), approvable: false, url: 'https://github.com/acme/shop/issues/2', key: 'acme/shop#2|awaiting-approval' },
   { run: 'acme/shop#3', state: 'escalated', title: '<img src=x onerror=alert(1)> ‮evil', why: ['loop cap 3 reached'], findings: ['security: token logged'], since: ago(5),
-    approvable: false, url: 'javascript:alert(1)', pr: 'https://github.com/acme/shop/pull/9', key: 'acme/shop#3|escalated|x' },
+    approvable: false, url: 'javascript:alert(1)', pr: 'https://github.com/acme/shop/pull/9', key: 'acme/shop#3|escalated' },
 ];
 
 describe('the escalation inbox', () => {

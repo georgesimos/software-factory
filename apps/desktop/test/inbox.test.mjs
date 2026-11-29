@@ -103,7 +103,7 @@ test('cancel, a wrong project, a changed spec and an agent session record nothin
   assert.deepEqual(decided(C).map((e) => e.decision), ['reject']);
 });
 
-const item = (run, state, since, x = {}) => ({ run, state, since, title: `${run} title`, why: ['why'], findings: [], approvable: false, key: `${run}|${state}|${since}`, ...x });
+const item = (run, state, since, x = {}) => ({ run, state, since, title: `${run} title`, why: ['why'], findings: [], approvable: false, key: `${run}|${state}`, ...x });
 test('notifications: a first look only remembers; new waits post once, across restarts; a burst is one summary', () => {
   const file = path.join(root, 'ud', 'inbox-seen.json');
   let items = [item('a/b#1', 'escalated', 't1'), item('a/b#2', 'needs-info', 't2')];
@@ -116,7 +116,7 @@ test('notifications: a first look only remembers; new waits post once, across re
   assert.deepEqual(posted, [], 'a restart posts nothing it saw');
   items = [...items, item('a/b#3', 'awaiting-approval', 't3', { title: 'Pay ‮', why: ['sensitive'] })];
   look(); look();
-  assert.deepEqual(posted, [{ title: 'a/b#3 waits for your spec approval', body: 'Pay ‮ · sensitive', run: 'a/b#3' }], 'posted once');
+  assert.deepEqual(posted, [{ title: 'a/b#3 waits for your spec approval', body: 'Pay · sensitive', run: 'a/b#3' }], 'posted once, as one clean line');
   items = items.filter((i) => i.run !== 'a/b#2'); look(); // answered
   items = [...items, item('a/b#2', 'needs-info', 't9')]; look(); // waits again: a new key
   assert.deepEqual(posted.at(-1), { title: 'a/b#2 needs info', body: 'a/b#2 title · why', run: 'a/b#2' });
@@ -143,7 +143,7 @@ test('watchLog: looks at once, on a change to events.jsonl (not dashboard.html),
   stop();
   const missing = path.join(root, 'not-yet'); let polled = 0;
   const stop2 = watchLog(missing, () => polled++, { every: 50 }); // no folder: the poll still looks
-  await new Promise((r) => setTimeout(r, 300));
+  for (let i = 0; i < 100 && polled < 3; i++) await new Promise((r) => setTimeout(r, 50));
   stop2();
   assert.ok(polled >= 3, `polled ${polled}`);
 });
