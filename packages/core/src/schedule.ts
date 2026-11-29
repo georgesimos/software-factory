@@ -1,8 +1,8 @@
 // F schedule: `next` or `triage` on a timer, as a macOS LaunchAgent that runs `F schedule run <id>`. The schedules live in the
 // state dir (schedules.json), written only here. Adding or removing one is persistent config, so only a person does it
 // (humanOnly), audited like a rule. The plist holds no secret: absolute node and factory.mjs paths, the state dir, and an
-// env of PATH and HOME only. A tick takes its own lock, skips while any run of the project (or another of its schedules) is
-// live, and runs the skill headless with the harness's pinned flags in the project's clone, waiting for it to finish.
+// env of PATH and HOME only. A tick takes its own lock, skips while any run of the project is live or
+// another of its schedules is mid-tick, and runs the skill headless with the harness's pinned flags in the project's clone, waiting for it to finish.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,7 +10,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { harnesses } from '../../adapters/harnesses/index.ts';
 import { childEnv } from '../../adapters/sessions.ts';
-import { claimLive, claimedElsewhere, procStart, readClaim, takeClaim, withClaim } from './claim.ts';
+import { claimedElsewhere, procStart, takeClaim, withClaim } from './claim.ts';
 import { derive } from './derive.ts';
 import { io, read, runDir, stateDir } from './log.ts';
 import { humanOnly } from './projectset.ts';
@@ -124,13 +124,12 @@ export const listSchedules = (home = os.homedir()) => Object.values(schedules())
 /** What one tick spawns: the harness's command, wrapped in caffeinate -i (no idle sleep) for that tick when asked. */
 export const tickCommand = (s: Pick<Schedule, 'keepAwake'>, spec: { cmd: string; args: string[] }): [string, string[]] => s.keepAwake ? ['/usr/bin/caffeinate', ['-i', spec.cmd, ...spec.args]] : [spec.cmd, spec.args];
 
-// Why the project is busy, or null: a live claim on any of its runs, or another of its schedules mid-tick.
+// Why the project is busy, or null: a live claim on any of its runs. shortcut: a skill run typed in a terminal holds no claim,
+// so it doesn't count; count active runs with no claim too (server.ts activeRun) if two sessions on one project show up.
 function busy(s: Schedule) {
   const pre = `${s.repo.toLowerCase()}#`;
   const run = Object.keys(derive(read())).find((id) => id.toLowerCase().startsWith(pre) && claimedElsewhere(id, {}) !== undefined);
-  if (run) return `${run} has a run in progress`;
-  const other = Object.values(schedules()).find((t) => t.id !== s.id && t.repo.toLowerCase() === s.repo.toLowerCase() && ID.test(t.id) && (() => { const c = readClaim(`schedule:${t.id}`); return c && claimLive(c); })());
-  return other ? `schedule ${other.id} (${other.mode}) is mid-tick on ${s.repo}` : null;
+  return run ? `${run} has a run in progress` : null;
 }
 
 /** F schedule run <id>: one tick now, which is what launchd runs. Never throws for a skip: it records it and exits 0. */
@@ -142,7 +141,10 @@ export function runSchedule(id: string, { run = spawnSync as Spawn } = {}) {
   let cl: ReturnType<typeof takeClaim>;
   try { cl = takeClaim(`schedule:${id}`, 'schedule', { pid: process.pid, since: procStart(process.pid) }); }
   catch (e) { return { at, ended: at, result: 'skipped', why: `the previous tick is still running (${(e as Error).message.split('. ')[0]})` }; } // last.json stays the running tick's
+  let pl: ReturnType<typeof takeClaim> | undefined; // one tick per project at a time, whichever schedule fired: exactly one wins
   try {
+    try { pl = takeClaim(`schedule-project:${s.repo}`, 'schedule', { pid: process.pid, since: procStart(process.pid) }); }
+    catch { return done({ result: 'skipped', why: `another schedule's tick is running on ${s.repo}` }); }
     const why = busy(s);
     if (why) return done({ result: 'skipped', why });
     const cwd = projects()[s.repo]?.path;
@@ -154,7 +156,7 @@ export function runSchedule(id: string, { run = spawnSync as Spawn } = {}) {
     try { r = run(cmd, args, { cwd, env: withClaim(childEnv(process.env)), input: (spec as { stdin?: string }).stdin ?? '', stdio: ['pipe', out, out] }); } finally { fs.closeSync(out); }
     return done({ result: r.status === 0 ? 'ok' : 'failed', exit: r.status ?? null, ...(r.error && { why: String((r.error as Error).message).slice(0, 200) }), log });
   } catch (e) { return done({ result: 'failed', why: String((e as Error).message).slice(0, 200) }); } // a broken config: recorded, not lost in launchd.log
-  finally { cl.release(); }
+  finally { pl?.release(); cl.release(); }
 }
 // Logs are bounded: the last KEEP_LOGS tick logs, and launchd's own log cut when it grows past LAUNCHD_LOG_MAX.
 function bound(dir: string) {

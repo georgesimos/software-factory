@@ -22,6 +22,7 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-home-')), clone = fs
 saveProject('acme/app', clone);
 const calls = () => (fs.existsSync(LOG) ? fs.readFileSync(LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 const asAgent = (fn) => { process.env.CLAUDECODE = '1'; try { return fn(); } finally { delete process.env.CLAUDECODE; } };
+const posix = { skip: process.platform === 'win32' && 'launchd, getuid and the shebang stubs are POSIX only' };
 const mine = () => ({ pid: process.pid, since: procStart(process.pid) }); // a live holder: this process
 
 test('the plist: argv to F schedule run, an env of HOME and PATH only, the interval, logs in the state dir', () => {
@@ -64,7 +65,7 @@ test('add refuses on other OSes and names their scheduler', () => {
   assert.deepEqual([calls(), schedules()], [[], {}]);
 });
 
-test('adding or removing a schedule is refused inside an agent session (humanOnly)', () => {
+test('adding or removing a schedule is refused inside an agent session (humanOnly)', posix, () => {
   assert.throws(() => asAgent(() => addSchedule('acme/app', 'next', '1h', { platform: 'darwin', home })), /adding a schedule must come from you, not from an agent session \(CLAUDECODE is set\)/);
   const s = addSchedule('acme/app', 'next', '1h', { platform: 'darwin', home });
   assert.throws(() => asAgent(() => removeSchedule(s.id, { reason: 'x', home })), /removing a schedule must come from you/);
@@ -74,7 +75,7 @@ test('adding or removing a schedule is refused inside an agent session (humanOnl
   assert.deepEqual(schedules(), {});
 });
 
-test('add: writes and bootstraps the plist, stores it and audits it; a failed bootstrap leaves nothing', () => {
+test('add: writes and bootstraps the plist, stores it and audits it; a failed bootstrap leaves nothing', posix, () => {
   fs.rmSync(LOG, { force: true });
   assert.throws(() => addSchedule('acme/nope', 'next', '1h', { platform: 'darwin', home }), /acme\/nope is not attached/);
   assert.throws(() => addSchedule('acme/app', 'sweep', '1h', { platform: 'darwin', home }), /mode must be next\|triage/);
@@ -101,14 +102,17 @@ test('under FACTORY_TEST, add and remove refuse the real launchctl and the real 
   try { assert.throws(() => addSchedule('acme/app', 'next', '1h', { platform: 'darwin', home }), /refusing the real launchctl/); } finally { io.launchctl = was; }
 });
 
-test('a tick: skipped while its last tick holds the lock, or while the project has a live run or another schedule mid-tick', () => {
+test('a tick: skipped while its last tick holds the lock, or while the project has a live run or another schedule mid-tick', posix, () => {
   const s = addSchedule('acme/app', 'next', '1h', { platform: 'darwin', home }), t = addSchedule('acme/app', 'triage', 'daily 08:00', { platform: 'darwin', home });
   const never = () => { throw new Error('nothing may be spawned on a skip'); };
   let held = takeClaim(`schedule:${s.id}`, 'schedule', mine());
   assert.deepEqual([runSchedule(s.id, { run: never }).result, runSchedule(s.id, { run: never }).why.split(' (')[0]], ['skipped', 'the previous tick is still running']);
   held.release();
-  held = takeClaim(`schedule:${t.id}`, 'schedule', mine());
-  assert.equal(runSchedule(s.id, { run: never }).why, `schedule ${t.id} (triage) is mid-tick on acme/app`);
+  held = takeClaim(`schedule:${t.id}`, 'schedule', mine()); // another schedule's own lock alone: no deadlock when both fire at once
+  assert.equal(runSchedule(s.id, { run: () => ({ status: 0 }) }).result, 'ok');
+  held.release();
+  held = takeClaim('schedule-project:acme/app', 'schedule', mine()); // what that schedule's tick holds while it runs: one per project
+  assert.equal(runSchedule(s.id, { run: never }).why, "another schedule's tick is running on acme/app");
   held.release();
   record('acme/app#3', 'intake', 'started');
   held = takeClaim('acme/app#3', 'start', mine());
@@ -124,7 +128,7 @@ test('a tick: skipped while its last tick holds the lock, or while the project h
   for (const x of [s, t]) removeSchedule(x.id, { reason: 'next test', home });
 });
 
-test('a tick runs the skill headless in the clone with the pinned flags and the run budget, logging to the state dir; logs are bounded', () => {
+test('a tick runs the skill headless in the clone with the pinned flags and the run budget, logging to the state dir; logs are bounded', posix, () => {
   const s = addSchedule('acme/app', 'triage', '30m', { platform: 'darwin', home });
   const dir = path.join(io.dir, `schedule-${s.id}`);
   for (let i = 0; i < 12; i++) fs.writeFileSync(path.join(dir, `tick-2026-01-${String(i + 1).padStart(2, '0')}.log`), 'old');
@@ -148,7 +152,7 @@ test('--keep-awake wraps only the tick in caffeinate -i', () => {
   assert.deepEqual(tickCommand({}, spec), ['claude', ['-p', '--x']]);
 });
 
-test('remove: needs a reason, unloads, deletes and audits; refuses while launchd still has it loaded', () => {
+test('remove: needs a reason, unloads, deletes and audits; refuses while launchd still has it loaded', posix, () => {
   const s = addSchedule('acme/app', 'next', '2h', { platform: 'darwin', home });
   assert.throws(() => removeSchedule(s.id, { home }), /needs --reason/);
   assert.throws(() => removeSchedule(s.id, { reason: '  ', home }), /needs --reason/);
@@ -166,13 +170,21 @@ test('remove: needs a reason, unloads, deletes and audits; refuses while launchd
   assert.throws(() => removeSchedule(s.id, { reason: 'x', home }), /no schedule/);
 });
 
-test('the CLI: add, list, run and remove, through the stubs', () => {
-  const env = { ...process.env, FACTORY_DIR: io.dir, HOME: home, FACTORY_LAUNCHCTL: io.launchctl, FACTORY_GH: io.gh, PATH: `${path.join(HERE, 'test', 'bin')}${path.delimiter}${process.env.PATH}` };
+test('the CLI: add, list, run (as launchd runs it) and remove, through the stubs', { skip: process.platform !== 'darwin' && 'add is macOS only (refusal tested above)' }, () => {
+  const env = { ...process.env, FACTORY_DIR: io.dir, HOME: home, FACTORY_LAUNCHCTL: io.launchctl, FACTORY_GH: io.gh };
   const F = (...a) => JSON.parse(execFileSync(process.execPath, [path.join(HERE, 'factory.mjs'), 'schedule', ...a], { encoding: 'utf8', env }));
-  if (process.platform !== 'darwin') return; // add is macOS only (refusal tested above)
   const s = F('add', 'acme/app', 'next', '--every', 'daily', '07:30', '--keep-awake');
   assert.deepEqual([s.every, s.keepAwake], ['daily 07:30', true]);
   assert.deepEqual(F('list').map((x) => x.id), [s.id]);
+  // the plist's own argv and env: PATH and HOME only, no FACTORY_DIR or FACTORY_TEST, the state dir from --dir
+  const xml = fs.readFileSync(s.plist, 'utf8'), argv = [...xml.match(/<array>(.*)<\/array>/)[1].matchAll(/<string>([^<]*)<\/string>/g)].map((m) => m[1]);
+  assert.deepEqual(argv.slice(2), ['schedule', 'run', s.id, '--dir', io.dir]);
+  const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-home-'));
+  const tick = JSON.parse(execFileSync(argv[0], argv.slice(1), { encoding: 'utf8', env: { HOME: bare, PATH: [path.join(HERE, 'test', 'bin'), path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) } }));
+  assert.equal(tick.result, 'ok', JSON.stringify(tick)); // under caffeinate -i (--keep-awake)
+  assert.match(fs.readFileSync(tick.log, 'utf8'), /prompt: \/software-factory next acme\/app/);
+  assert.ok(!fs.existsSync(path.join(bare, '.claude')));
+  assert.equal(F('list')[0].last.result, 'ok');
   const r = spawnSync(process.execPath, [path.join(HERE, 'factory.mjs'), 'schedule', 'remove', s.id], { encoding: 'utf8', env });
   assert.match(r.stderr, /needs --reason/);
   assert.equal(F('remove', s.id, '--reason', 'done').removed, s.id);
