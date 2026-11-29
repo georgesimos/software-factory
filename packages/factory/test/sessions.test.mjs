@@ -1,7 +1,7 @@
 // H1: the harness launch contract, the session runner and /api/sessions, against test/bin's claude stub only.
 // test/bin goes first on PATH and nothing else that could hold a real `claude`: a real one would start a paid run.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -949,10 +949,11 @@ test('Codex never drives a factory run: F start, POST /api/runs and POST /api/se
   assert.notEqual(f.status, 0); assert.match(f.stderr, /usage: start <owner\/repo#N>/);
   assert.equal(readClaim(id), undefined, 'no claim');
   assert.deepEqual(fs.existsSync(runDir(id)) ? fs.readdirSync(runDir(id)) : [], [], 'no log or prompt');
-  const t = terminalSession({ repo: 'acme/app', issue: 97, harness: 'codex' }, stubEnv, { [PTY]: fakePty(undefined, process.ppid) });
+  const holder = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e3)']); // a live pid not the runner's: on Windows stop() taskkills the pty's whole tree
+  const t = terminalSession({ repo: 'acme/app', issue: 97, harness: 'codex' }, stubEnv, { [PTY]: fakePty(undefined, holder.pid) });
   await new Promise((r) => setTimeout(r, 20));
-  assert.deepEqual([readClaim(id).launcher, readClaim(id).pid], ['terminal', process.ppid], 'a person\'s codex terminal holds the run like a claude one');
-  const end = finished(t); t.stop(); await end;
+  assert.deepEqual([readClaim(id).launcher, readClaim(id).pid], ['terminal', holder.pid], 'a person\'s codex terminal holds the run like a claude one');
+  const end = finished(t); t.stop(); await end; holder.kill();
 });
 
 test('F start logs, read by their own harness: a clean codex turn isn\'t misread as killed; no event or no such harness is unknown; a malformed first session id is skipped (#113)', () => {
