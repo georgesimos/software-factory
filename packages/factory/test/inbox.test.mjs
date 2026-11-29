@@ -16,6 +16,7 @@ import { approval, intake } from '../../core/src/github.ts';
 import { inbox } from '../../core/src/inbox.ts';
 import { sync } from '../../core/src/sync.ts';
 import { newItem } from '../../adapters/trackers/local.ts';
+import { artifact, page } from '../../server/src/server.ts';
 
 setup();
 Object.assign(process.env, { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' });
@@ -103,4 +104,23 @@ test('a local spec: approvable in the inbox until answered; reject goes through 
   assert.equal(approveSpec(S, (p) => /Type ([0-9a-f]{7}) to reject/.exec(p)[1], 'reject').decision, 'reject');
   assert.throws(() => record(S, 'spec', 'passed'), /you rejected it/);
   assert.throws(() => F(['approve', S, '--nope']), (x) => /usage: approve <owner\/repo#N> \[--merge\|--reject\]/.test(x.stderr));
+});
+
+test('review 3: one wait, one key: a gate sent to approve, decided escalate, then recorded escalated', () => {
+  const R = 'acme/one#1', base = [ev(R, 0, 'intake', 'started'), ev(R, 1, 'build', 'started'), ev(R, 2, 'gate', 'failed', { next: 'approve', reasons: ['loop cap 3 reached'] })];
+  const steps = [base, [...base, ev(R, 3, 'approve', 'decided', { action: 'escalate', reasons: ['x'] })], [...base, ev(R, 3, 'approve', 'decided', { action: 'escalate', reasons: ['x'] }), ev(R, 4, 'approve', 'escalated')]];
+  assert.deepEqual(steps.map((e) => list(e).map((i) => [i.state, i.key])), [[['failed', `${R}|escalated`]], [['escalated', `${R}|escalated`]], [['escalated', `${R}|escalated`]]]);
+  // and F comment asking again for the spec it posted (postedSha) is the same wait
+  const A = 'acme/one#2', asked = [ev(A, 0, 'intake', 'started'), ev(A, 1, 'spec', 'awaiting-approval', { spec: 'x' })];
+  assert.equal(list(asked)[0].key, list([...asked, ev(A, 2, 'spec', 'awaiting-approval', { spec: 'x', postedSha: 'f'.repeat(64) })])[0].key);
+});
+
+test('review 4: nothing is cut before the published page scrubs a local user out of a reason', () => {
+  const R = 'acme/pub#1', long = `${'a'.repeat(280)}: rule run.loops set by pat-desk-user (local, unverified)`;
+  record(R, 'intake', 'started', { title: 'Public' });
+  record(R, 'gate', 'failed', { next: 'approve', reasons: [long] });
+  assert.equal(inbox(Object.values(derive(read()))).find((i) => i.run === R).why[0], long, 'kept whole in F');
+  const pub = artifact(page({}, { sheet: true, publish: true }));
+  assert.ok(pub.includes('acme/pub#1'), 'the run is published');
+  assert.ok(!pub.includes('pat-desk-user'), 'the OS user name is not');
 });

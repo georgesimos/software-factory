@@ -16,7 +16,7 @@ export function specBox(p: ReturnType<typeof specPending>, decision: SpecDecisio
   if (p.spec.length > MAX_SPEC) throw new Error(`this spec is too long to ${decision} here: run F approve ${p.run}${decision === 'reject' ? ' --reject' : ''} in your terminal`);
   const [verb, meaning] = SPEC_WORDS[decision];
   return { type: 'warning', title: `${verb} the spec`, message: `${verb} the spec for ${p.run}?`,
-    detail: `${p.title}\n\nWhy it waits: ${p.reasons.join('; ') || '-'}\n\nSpec ${p.code} (DIR/spec.md):\n${p.spec}\n\n${meaning}`,
+    detail: `${p.title}\n\nSpec ${p.code} (DIR/spec.md):\n${p.spec}\n\nWhy it waits: ${p.reasons.join('; ') || '-'}\n\n${meaning}`, // the spec first: nothing recorded can push it down
     buttons: ['Cancel', `${verb} the spec`], defaultId: 0, cancelId: 0, noLink: true };
 }
 

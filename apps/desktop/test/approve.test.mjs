@@ -49,7 +49,7 @@ test('pick a run, read its whole spec, confirm: the same spec decided record as 
   assert.deepEqual(pick.buttons, ['Cancel', A], 'local items only');
   assert.deepEqual([pick.defaultId, pick.cancelId, confirm.defaultId, confirm.cancelId], [0, 0, 0, 0], 'Cancel is the default and the Escape answer');
   assert.deepEqual(confirm.buttons, ['Cancel', 'Approve the spec']);
-  assert.match(confirm.detail, /^Pricing copy\n\nWhy it waits: author association "NONE" is not trusted\n\nSpec [0-9a-f]{7} \(DIR\/spec\.md\):\n# Goal\n\nFix the typo \[2Jon the pricing page\.\n/);
+  assert.match(confirm.detail, /^Pricing copy\n\nSpec [0-9a-f]{7} \(DIR\/spec\.md\):\n# Goal\n\nFix the typo \[2Jon the pricing page\.\n\n\nWhy it waits: author association "NONE" is not trusted\n\n/);
   assert.match(confirm.detail, /It doesn't merge anything\.$/);
   const e = decided(A);
   assert.equal(e.length, 1);

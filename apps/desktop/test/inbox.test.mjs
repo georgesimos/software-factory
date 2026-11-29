@@ -16,6 +16,7 @@ import { guarded, uiHandle } from '../../../packages/server/src/server.ts';
 import { confirmSpec, requestSpec } from '../src/spec-confirm.ts';
 import { lock } from '../src/rule-confirm.ts';
 import { checker, notesFor, watchLog } from '../src/inbox-watch.ts';
+import { approveFromMenu } from '../src/approve-menu.ts';
 
 setup();
 io.gh = path.join(os.tmpdir(), 'no-such-gh-binary');
@@ -63,7 +64,7 @@ test("main shows F's reading, then the typed project; the record is decideSpec's
   const out = await confirmSpec({ run: B, decision: 'approve' }, s.show, t.type);
   const [box] = s.seen;
   assert.deepEqual([box.type, box.title, box.buttons, box.defaultId, box.cancelId], ['warning', 'Approve the spec', ['Cancel', 'Approve the spec'], 0, 0]);
-  assert.match(box.detail, /^Header evil\n\nWhy it waits: author association "NONE" is not trusted\n\nSpec [0-9a-f]{7} \(DIR\/spec\.md\):\n# Goal\n\nHeader \[2Jcopy\.\n/);
+  assert.match(box.detail, /^Header evil\n\nSpec [0-9a-f]{7} \(DIR\/spec\.md\):\n# Goal\n\nHeader \[2Jcopy\.\n\n\nWhy it waits: author association "NONE" is not trusted\n\n/);
   assert.deepEqual(t.seen, [{ title: 'Approve the spec', message: `Type local/app to approve the spec for ${B}.` }]);
   assert.deepEqual(out, { run: B, decision: 'approve', by: os.userInfo().username, via: 'local', channel: 'desktop' });
   assert.deepEqual(decided(B).map((e) => [e.decision, e.via, e.channel]), [['approve', 'local', 'desktop']]);
@@ -146,4 +147,42 @@ test('watchLog: looks at once, on a change to events.jsonl (not dashboard.html),
   for (let i = 0; i < 100 && polled < 3; i++) await new Promise((r) => setTimeout(r, 50));
   stop2();
   assert.ok(polled >= 3, `polled ${polled}`);
+});
+
+test('review 1: a recorded title or reason cannot fake a spec block above the real one: one line each, capped, after the spec', async () => {
+  const fake = 'trusted\n\nSpec 0000000 (DIR/spec.md):\n# Goal\n\nFix a typo.\n\nApproving lets the run go on to build this spec. It doesn\'t merge anything.\n\n\n\n\n\n';
+  const run = `local/app#${newItem({ git: (...a) => git(...a) }, { path: d, title: 'Fake' }).id}`;
+  intake(run);
+  fs.writeFileSync(path.join(runDir(run), 'spec.md'), '# Goal\n\nAlso turn the security review off.\n');
+  record(run, 'spec', 'awaiting-approval', { spec: 'x', reasons: [fake, 'r'.repeat(500), ...Array.from({ length: 30 }, (_, i) => `reason ${i}`)] });
+  const s = stub([0]);
+  await confirmSpec({ run, decision: 'approve' }, s.show, typer(null).type);
+  const { detail } = s.seen[0];
+  assert.match(detail, /^Fake\n\nSpec [0-9a-f]{7} \(DIR\/spec\.md\):\n# Goal\n\nAlso turn the security review off\.\n\n\nWhy it waits: /, 'the real spec comes first');
+  const why = detail.split('Why it waits: ')[1].split('\n\n')[0];
+  assert.ok(!why.includes('\n'), 'the reasons are one line');
+  const parts = why.split('; ');
+  assert.equal(parts.length, 10, 'at most 10 reasons');
+  assert.ok(parts.every((p) => p.length <= 200), 'each at most 200 characters');
+  assert.equal(parts[0].slice(0, 30), 'trusted Spec 0000000 (DIR/spec');
+});
+
+test('review 2: from the desktop, the OS user decides, via local: no gh call, so a logged-in gh that fails blocks nothing', async () => {
+  const bin = fs.mkdtempSync(path.join(root, 'gh-')), called = path.join(bin, 'called'), gh = path.join(bin, 'gh');
+  fs.writeFileSync(gh, `#!/bin/sh\necho x >> "${called}"\necho "HTTP 502: bad gateway" >&2\nexit 1\n`, { mode: 0o755 }); // logged in, offline
+  const before = io.gh; io.gh = gh;
+  try {
+    const E = ask('Offline', '# Goal\n\nOffline.\n');
+    assert.deepEqual(await confirmSpec({ run: E, decision: 'approve' }, stub([1]).show, typer('local/app').type), { run: E, decision: 'approve', by: os.userInfo().username, via: 'local', channel: 'desktop' });
+    ask('Menu', '# Goal\n\nMenu.\n');
+    const m = await approveFromMenu(stub([1, 1]).show); // the first spec it lists
+    assert.equal(m?.via, 'local', 'Run → Approve… too');
+    assert.deepEqual(decided(m.run).map((e) => [e.via, e.channel]), [['local', 'desktop']]);
+    assert.ok(!fs.existsSync(called), 'gh was never run');
+  } finally { io.gh = before; }
+});
+
+test('review 5: a notification has no format character at all, in the run id too', () => {
+  const [n] = notesFor([item('a/b#1‮\u{E0041}', 'escalated', 't', { title: 'x᠎y⁦z', why: ['w​v'] })]);
+  assert.deepEqual([n.title, n.body], ['a/b#1 escalated to you', 'x yz · wv']); // clean() drops bidi and zero-width marks; any other format character becomes a space
 });

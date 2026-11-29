@@ -17,13 +17,14 @@ export interface InboxItem {
   since: string;
   /** a local item's spec, unanswered: the desktop app may approve or reject it. A GitHub Issues spec is answered on the issue. */
   approvable: boolean;
-  /** run + state: what a notification is deduped by. Not since: deciding escalate and then recording it, or F comment asking
-   *  again for the spec it posted, is the same wait. A run that leaves the inbox and waits again is new (the desktop forgets it). */
+  /** what a notification is deduped by: the run and its wait. Not since: deciding escalate and then recording it, or F comment
+   *  asking again for the spec it posted, is the same wait; and a gate that sent the run to approve ends escalated, one wait too.
+   *  A run that leaves the inbox and waits again is new (the desktop forgets it). */
   key: string;
 }
 
-const MAX = 300;
-const text = (s: unknown) => line(s ?? '').slice(0, MAX);
+// Never cut here: the published page scrubs a local user's name out of "set by NAME (local, unverified)", and a cut one escapes it. The page and the notification cut.
+const text = (s: unknown) => line(s ?? '');
 const texts = (xs: unknown) => (Array.isArray(xs) ? xs : xs === undefined ? [] : [xs]).map(text).filter(Boolean);
 const https = (u: unknown) => typeof u === 'string' && u.startsWith('https://') ? u : undefined;
 const last = (ev: FactoryEvent[], stage: string, status: string) => ev.findLast((e) => e.stage === stage && e.status === status);
@@ -54,7 +55,7 @@ export function inbox(runs: Run[]): InboxItem[] {
     const w = waiting(r);
     if (!w) continue;
     const findings = Object.entries(r.reviews?.[r.iteration] ?? {}).flatMap(([axis, x]) => (x.findings ?? []).filter(blocking).map((f) => text(`${axis}: ${f.issue}`)));
-    out.push({ run: r.id, title: text(r.title), ...(https(r.url) && { url: r.url }), ...(https(r.pr) && { pr: r.pr }), ...w, findings: w.state === 'awaiting-approval' || w.state === 'needs-info' ? [] : findings, key: `${r.id}|${w.state}` });
+    out.push({ run: r.id, title: text(r.title), ...(https(r.url) && { url: r.url }), ...(https(r.pr) && { pr: r.pr }), ...w, findings: w.state === 'awaiting-approval' || w.state === 'needs-info' ? [] : findings, key: `${r.id}|${w.state === 'failed' ? 'escalated' : w.state}` });
   }
   return out.sort((a, b) => Date.parse(a.since) - Date.parse(b.since));
 }

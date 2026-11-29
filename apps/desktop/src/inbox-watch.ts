@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { line } from '../../../packages/core/src/approve.ts';
+import { UNSAFE } from '../../../packages/core/src/route.ts';
 import type { InboxItem } from '../../../packages/core/src/inbox.ts';
 
 // What the desktop app posts when a run newly waits for you, and when it looks. No Electron here (inbox-ui.ts wires it), so
@@ -10,12 +11,13 @@ import type { InboxItem } from '../../../packages/core/src/inbox.ts';
 // a first launch on a busy factory would otherwise post every old wait at once.
 export interface Note { title: string; body: string; run?: string }
 const SAID: Record<InboxItem['state'], string> = { escalated: 'escalated to you', 'awaiting-approval': 'waits for your spec approval', 'needs-info': 'needs info', failed: 'failed its gate' };
-const MANY = 3;
+const MANY = 3, ANY_UNSAFE = new RegExp(UNSAFE.source, 'gu');
+const say = (s: string) => line(s).replace(ANY_UNSAFE, ' ').replace(/\s+/g, ' ').trim(); // line() and the page's safe(): no format character at all
 
 /** The notifications for items not seen before: one each, or one summary when more than MANY arrive at once. */
 export function notesFor(fresh: InboxItem[]): Note[] {
-  if (fresh.length > MANY) return [{ title: `${fresh.length} runs wait for you`, body: line(fresh.map((i) => i.run).slice(0, 5).join(', ') + (fresh.length > 5 ? ', …' : '')) }];
-  return fresh.map((i) => ({ title: line(`${i.run} ${SAID[i.state]}`), body: line([i.title, i.why?.[0]].filter(Boolean).join(' · ')).slice(0, 200), run: i.run }));
+  if (fresh.length > MANY) return [{ title: `${fresh.length} runs wait for you`, body: say(fresh.map((i) => i.run).slice(0, 5).join(', ') + (fresh.length > 5 ? ', …' : '')) }];
+  return fresh.map((i) => ({ title: say(`${i.run} ${SAID[i.state]}`).slice(0, 200), body: say([i.title, i.why?.[0]].filter(Boolean).join(' · ')).slice(0, 200), run: i.run }));
 }
 
 const readSeen = (file: string) => { try { const x = JSON.parse(fs.readFileSync(file, 'utf8')); return Array.isArray(x) ? new Set(x.map(String)) : null; } catch { return null; } };
