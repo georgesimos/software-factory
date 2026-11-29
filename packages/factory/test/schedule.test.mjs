@@ -72,8 +72,10 @@ test('adding or removing a schedule is refused inside an agent session (humanOnl
   const s = addSchedule('acme/app', 'next', '1h', { platform: 'darwin', home, ask: typed });
   assert.throws(() => asAgent(() => removeSchedule(s.id, { reason: 'x', home })), /removing a schedule must come from you/);
   removeSchedule(s.id, { reason: 'cleanup', home });
-  const cli = spawnSync(process.execPath, [path.join(HERE, 'factory.mjs'), 'schedule', 'add', 'acme/app', 'next', '--every', '1h'], { encoding: 'utf8', env: { ...process.env, FACTORY_DIR: io.dir, HOME: home, FACTORY_LAUNCHCTL: io.launchctl, CLAUDECODE: '1' } });
-  assert.equal(cli.status, 1); assert.match(cli.stderr, /adding a schedule must come from you/);
+  if (process.platform === 'darwin') { // the CLI uses the real platform: off macOS, F schedule add refuses (no LaunchAgent) before this check
+    const cli = spawnSync(process.execPath, [path.join(HERE, 'factory.mjs'), 'schedule', 'add', 'acme/app', 'next', '--every', '1h'], { encoding: 'utf8', env: { ...process.env, FACTORY_DIR: io.dir, HOME: home, FACTORY_LAUNCHCTL: io.launchctl, CLAUDECODE: '1' } });
+    assert.equal(cli.status, 1); assert.match(cli.stderr, /adding a schedule must come from you/);
+  }
   assert.deepEqual(schedules(), {});
 });
 
@@ -199,6 +201,7 @@ test('add asks you to type the repo at your terminal: anything else cancels, and
   assert.throws(() => addSchedule('acme/app', 'next', '1h', { platform: 'darwin', home, keepAwake: true, ask: (p) => { asked = p; return 'acme/other'; } }), /no schedule was added: what you typed did not match/);
   assert.match(asked, /^acme\/app: run \/software-factory next every 1h, keeping the Mac awake while it runs\?[^]*Type acme\/app to add it/);
   assert.deepEqual([schedules(), fs.readdirSync(path.join(home, 'Library', 'LaunchAgents'))], [{}, []]);
+  if (process.platform !== 'darwin') return; // the CLI uses the real platform: off macOS, F schedule add refuses (no LaunchAgent) before this check
   const [code, err] = await new Promise((res) => { // no controlling terminal, as an agent's shell tool
     const c = spawn(process.execPath, [path.join(HERE, 'factory.mjs'), 'schedule', 'add', 'acme/app', 'next', '--every', '1h'], { env: { ...process.env, FACTORY_DIR: io.dir, HOME: home, FACTORY_LAUNCHCTL: io.launchctl, FACTORY_GH: io.gh }, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let e = ''; c.stderr.on('data', (b) => { e += b; }); c.stdin.end('acme/app\n'); c.on('close', (x) => res([x, e]));
