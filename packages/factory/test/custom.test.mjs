@@ -448,7 +448,7 @@ test('a write never removes what the read side dropped: unrelated writes keep it
   const { applyPreset } = await import('../../core/src/skills.ts'), { droppedFor } = await import('../../core/src/rules.ts');
   const BROKEN = [SMOKE, { ...E2E, bogus: 1 }], cfg = JSON.parse(fs.readFileSync(skillsFile(), 'utf8'));
   cfg['acme/cs'] = { ...cfg['acme/cs'], 'steps.custom': BROKEN, 'axes.extra': [A11Y] };
-  cfg['acme/cs@hot'] = { ...cfg['acme/cs@hot'], 'axes.on': ['review.ux', 'review.ux'], 'axes.extra': [{ ...A11Y, name: 'hot-a11y' }] }; // a broken list, and a duplicate of the project's axis
+  cfg['acme/cs@hot'] = { ...cfg['acme/cs@hot'], 'axes.on': ['review.ux', 'review.ux'], 'axes.extra': [{ ...A11Y, name: 'hot-a11y' }, { ...A11Y, axis: 'perf9' }] }; // a broken list, and a duplicate of the project's axis beside one of its own
   fs.writeFileSync(skillsFile(), JSON.stringify(cfg));
   readSkills();
   assert.equal(droppedFor('acme/cs').length, 3);
@@ -460,7 +460,7 @@ test('a write never removes what the read side dropped: unrelated writes keep it
   });
   assert.deepEqual(disk('acme/cs', 'steps.custom'), BROKEN, 'unrelated writes keep it on disk as it is');
   assert.deepEqual(disk('acme/cs@hot', 'axes.on'), ['review.ux', 'review.ux']);
-  assert.deepEqual(disk('acme/cs@hot', 'axes.extra'), [{ ...A11Y, name: 'hot-a11y' }]);
+  assert.deepEqual(disk('acme/cs@hot', 'axes.extra'), [{ ...A11Y, name: 'hot-a11y' }, { ...A11Y, axis: 'perf9' }], 'the read side keeps perf9 only: the file keeps both');
   assert.equal(disk('acme/cs', 'build').name, 'my-build', 'and write what they change');
   readSkills();
   assert.equal(droppedFor('acme/cs').length, 3, 'decide still escalates');

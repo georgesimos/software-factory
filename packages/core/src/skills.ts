@@ -312,11 +312,10 @@ function effective(scope: string, key: string, c: Cfg): unknown[] {
 function checkReason(doing: string, reason: unknown): asserts reason is string {
   if (typeof reason !== 'string' || !reason.trim() || reason.length > 200) throw new Error(`${doing} needs a reason (--reason "…", at most 200 characters)`);
 }
-const UNSAFE_ALL = new RegExp(UNSAFE.source, 'gu');
 /** A guarded skills value as people read it: the ids or axes it holds, without control or bidi characters (a hand edit may hold them). */
 export const shownSkill = (key: string, v: unknown) => {
   const xs = Array.isArray(v) ? v.map((x) => (isObj(x) ? `${x.id ?? x.axis}${x.slot ? ` (${x.slot}${Array.isArray(x.when) ? `, when ${x.when.join(', ')}` : ''})` : Array.isArray(x.when) ? ` (when ${x.when.join(', ')})` : ''}` : String(x))) : [];
-  return (xs.length ? xs.join(', ') : 'nothing').replace(UNSAFE_ALL, ' ');
+  return (xs.length ? xs.join(', ') : 'nothing').replace(new RegExp(UNSAFE.source, 'gu'), ' '); // built here: route.ts and this file import each other
 };
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 /** The terminal command for a skills write, built from checked values only. */
