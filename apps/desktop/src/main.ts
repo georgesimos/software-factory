@@ -5,6 +5,9 @@ import { APP_HTML, guarded, hostModules, serve } from '@software-factory/server'
 import { loginPath } from './login-path.ts';
 import { approveFromMenu, type ShowBox } from './approve-menu.ts';
 import { requestRule } from './rule-confirm.ts';
+import { requestSpec } from './spec-confirm.ts';
+import { typeBox } from './type-box.ts';
+import { startInbox } from './inbox-ui.ts';
 
 // F ui in this process, in one window (#56). The page is the same app.html F ui serves, loaded from the loopback server
 // with its token, so it can save settings and start sessions. Sandboxed, no preload, no Node in the page; nothing loads
@@ -12,7 +15,7 @@ import { requestRule } from './rule-confirm.ts';
 // sessions it started and closes the server. One instance: a second server on the same FACTORY_DIR could start a
 // second session on the same run and worktree.
 let win: BrowserWindow | undefined;
-let close: (() => void) | undefined;
+let close: (() => void) | undefined, stopInbox: (() => void) | undefined;
 
 // Off-origin links (GitHub PRs, issues) open in the browser; claude-cli://open opens a Claude Code terminal, and one desktop
 // session link (#26) opens that session in the Claude app. Nothing else.
@@ -57,6 +60,7 @@ async function start() {
   if (PATH) process.env.PATH = PATH;
   await host();
   guarded.request = (req) => requestRule(req, showBox); // a guarded rule write the page requested (rule-confirm.ts); in-process, no IPC
+  guarded.spec = (req) => requestSpec(req, showBox, typeBox(() => win)); // the inbox's approve or reject (spec-confirm.ts)
   const s = await serve(0); // listen first: the window has nothing to load before this
   close = s.close;
   const origin = new URL(s.url).origin, policy = csp();
@@ -74,6 +78,7 @@ async function start() {
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(`${origin}/`)) { e.preventDefault(); external(url); } });
   win.webContents.on('will-redirect', (e, url) => { if (!url.startsWith(`${origin}/`)) e.preventDefault(); });
   await win.loadURL(s.url);
+  stopInbox = startInbox(() => win); // notifications, tray and dock count (inbox-ui.ts)
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -81,6 +86,6 @@ else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.enableSandbox();
   app.on('window-all-closed', () => app.quit()); // on macOS too: the server goes with the window
-  app.on('before-quit', () => { close?.(); close = undefined; }); // detached harness sessions (Windows: taskkill /T), then SSE and the server
+  app.on('before-quit', () => { stopInbox?.(); stopInbox = undefined; close?.(); close = undefined; }); // detached harness sessions (Windows: taskkill /T), then SSE and the server
   app.whenReady().then(start).catch((e) => { console.error(`factory desktop: ${e?.message ?? e}`); close?.(); app.exit(1); });
 }

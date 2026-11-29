@@ -6,9 +6,11 @@
 // DESKTOP_EXE=<packaged binary> runs it against a packaged build instead (CI does, on Linux under Xvfb).
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { _electron } from 'playwright-core';
 
 const APP = path.join(import.meta.dirname, '..');
@@ -21,12 +23,24 @@ const env = { ...process.env, FACTORY_DIR: path.join(root, 'factory'), FACTORY_T
   PATH: [path.join(FACTORY, 'test', 'bin'), path.dirname(process.execPath), ...(process.platform === 'win32' ? [] : ['/usr/bin', '/bin'])].join(path.delimiter),
   FACTORY_GH: path.join(FACTORY, 'test', 'gh-stub.mjs'), FACTORY_GIT: path.join(FACTORY, 'test', 'git-stub.mjs') };
 delete env.CLAUDE_CODE_SESSION_ID;
+delete env.CLAUDECODE; // the app's own approvals refuse an agent session (humanOnly): this one is the user's
+delete env.FACTORY_CLAIM;
 delete env.ELECTRON_RUN_AS_NODE;
 execFileSync(process.execPath, [path.join(FACTORY, 'factory.mjs'), 'demo'], { env, stdio: 'ignore' });
 const clone = path.join(HOME, 'shop'); // attached, for a terminal session (#58): the stub claude runs in it
 fs.mkdirSync(clone);
 const pj = path.join(env.FACTORY_DIR, 'projects.json');
-fs.writeFileSync(pj, JSON.stringify({ ...(fs.existsSync(pj) ? JSON.parse(fs.readFileSync(pj, 'utf8')) : {}), 'acme/shop': { path: clone } }));
+fs.writeFileSync(pj, JSON.stringify({ ...(fs.existsSync(pj) ? JSON.parse(fs.readFileSync(pj, 'utf8')) : {}), 'acme/shop': { path: clone }, 'local/e2e': { path: clone, tracker: 'local' } }));
+// A local item's spec waiting for approval, put through F's own record() (it hashes the spec): the inbox approves it below.
+const LOCAL = 'local/e2e#1';
+execFileSync(process.execPath, ['--input-type=module', '-e', `
+  import fs from 'node:fs'; import path from 'node:path';
+  const { record, runDir } = await import(${JSON.stringify(pathToFileURL(path.join(FACTORY, '..', 'core', 'src', 'log.ts')).href)});
+  record(${JSON.stringify(LOCAL)}, 'intake', 'started', { title: 'Local copy' });
+  fs.mkdirSync(runDir(${JSON.stringify(LOCAL)}), { recursive: true });
+  fs.writeFileSync(path.join(runDir(${JSON.stringify(LOCAL)}), 'spec.md'), '# Goal\\n\\nFix the copy.\\n');
+  record(${JSON.stringify(LOCAL)}, 'spec', 'awaiting-approval', { spec: 'Fix the copy.', reasons: ['author association "NONE" is not trusted'] });
+`], { env, stdio: 'inherit' });
 
 const EXE = process.env.DESKTOP_EXE; // a packaged build's binary (scripts/smoke.mjs prints where), else the dev build
 // A fake microphone and camera: without a device (CI's Xvfb has none), getUserMedia fails NotFoundError before the app's
@@ -34,7 +48,7 @@ const EXE = process.env.DESKTOP_EXE; // a packaged build's binary (scripts/smoke
 const ARGS = [...(EXE ? [] : [APP]), '--use-fake-device-for-media-stream'];
 const app = await _electron.launch({ ...(EXE && { executablePath: EXE }), args: ARGS, cwd: APP, env });
 const errors = [];
-let origin, leftPid = 0;
+let origin, leftPid = 0, seenFile;
 try {
   const win = await app.firstWindow();
   win.on('pageerror', (e) => errors.push(e.message));
@@ -113,6 +127,40 @@ try {
   assert.deepEqual([busy[0], busy[1].error], [400, 'a confirmation is already open in the desktop app: answer it, then ask again']);
   assert.deepEqual(await app.evaluate(() => { globalThis.e2eAnswer({ response: 0 }); return globalThis.e2eBoxes; }), ['Turn review steps off for acme/shop?']);
   await app.evaluate(({ dialog }) => { dialog.showMessageBox = globalThis.e2eShow; });
+  // The inbox (desktop): the waiting runs in a sheet; a GitHub Issues spec is refused before any dialog; a local one is shown in
+  // main's box (stubbed: Approve), then the typed window, a real one, where the project must be typed; the record is decideSpec's.
+  assert.equal(state.desktop, true);
+  assert.ok(state.inbox.some((i) => i.run === LOCAL && i.approvable), 'the local spec is in the inbox, approvable');
+  await win.getByRole('button', { name: /^Inbox \(\d+\)$/ }).click();
+  const box = win.getByRole('dialog', { name: 'Inbox' });
+  await box.locator(`[data-inbox-run="${LOCAL}"]`).getByRole('button', { name: 'Approve…' }).waitFor();
+  await box.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((x) => x.finished))); // the sheet slid in
+  await win.screenshot({ path: path.join(SHOTS, 'desktop-inbox.png') });
+  await box.getByRole('button', { name: 'Close' }).first().click();
+  const gh = state.inbox.find((i) => i.state === 'awaiting-approval' && !i.approvable);
+  const spec = async (run, decision) => { const r = await fetch(`${origin}/api/inbox/spec`, { method: 'POST', headers: { 'x-factory-token': t, origin, 'content-type': 'application/json' }, body: JSON.stringify({ run, decision }) }); return [r.status, await r.json()]; };
+  if (gh) assert.match((await spec(gh.run, 'approve'))[1].error, /comment on the issue/);
+  await app.evaluate(({ dialog }) => { globalThis.e2eShow = dialog.showMessageBox; globalThis.e2eBoxes = []; dialog.showMessageBox = async (...a) => { globalThis.e2eBoxes.push(a.at(-1).title); return { response: 1 }; }; });
+  const typed = app.waitForEvent('window');
+  assert.deepEqual(await spec(LOCAL, 'approve'), [200, { requested: 'approve' }]);
+  const tw = await typed;
+  await tw.locator('#m').filter({ hasText: 'Type local/e2e to approve' }).waitFor();
+  assert.deepEqual(await tw.evaluate(() => [typeof window.process, typeof window.require, location.protocol]), ['undefined', 'undefined', 'data:']);
+  await tw.locator('#v').fill('local/e2e');
+  const closed = tw.waitForEvent('close');
+  await tw.locator('#ok').click();
+  await closed;
+  const decidedLocal = () => fs.readFileSync(path.join(env.FACTORY_DIR, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.run === LOCAL && e.status === 'decided');
+  for (let i = 0; i < 50 && !decidedLocal().length; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(decidedLocal().map((e) => [e.stage, e.decision, e.channel]), [['spec', 'approve', 'desktop']]);
+  assert.deepEqual(await app.evaluate(({ dialog }) => { dialog.showMessageBox = globalThis.e2eShow; return globalThis.e2eBoxes; }), ['Approve the spec']);
+  if (process.platform === 'darwin') { // the watcher sees the decision: one fewer waiting run on the dock
+    const badge = () => app.evaluate(({ app: a }) => a.getBadgeCount());
+    for (let i = 0; i < 100 && await badge() !== state.inbox.length - 1; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(await badge(), state.inbox.length - 1, 'the dock counts the waiting runs');
+  }
+  seenFile = path.join(await app.evaluate(({ app: a }) => a.getPath('userData')), `inbox-seen-${createHash('sha256').update(env.FACTORY_DIR).digest('hex').slice(0, 12)}.json`);
+  assert.ok(fs.existsSync(seenFile), "the inbox's seen list, in the app's data dir");
   const skillsJson = path.join(env.FACTORY_DIR, 'skills.json');
   assert.ok(!(fs.existsSync(skillsJson) && fs.readFileSync(skillsJson, 'utf8').includes('steps.off')), 'Cancel wrote nothing');
   const other = origin.replace('127.0.0.1', 'localhost'); // the same server under another origin: only the request filter stops it
@@ -142,6 +190,7 @@ try {
   assert.deepEqual(errors, []);
 } finally {
   await app.close();
+  if (seenFile) fs.rmSync(seenFile, { force: true }); // userData is the real app's (a fake HOME does not move it): leave nothing there
 }
 // Closing the window quit the app, and the server with it.
 assert.equal(await fetch(`${origin}/`).then(() => 'up', () => 'down'), 'down');
