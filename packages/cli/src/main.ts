@@ -207,9 +207,9 @@ export async function main(argv: string[]) {
       case 'similar': out(similar(run, rest)); break; // similar <run> <word...>: open items that may be duplicates
       case 'risk': out(risk(getRun(run), rest)); break;
       case 'approval': out(approval(run)); break;
-      case 'approve': // approve <owner/repo#N> [--merge]: you approve a local item's spec, or a waiting merge, at your own terminal; never an agent, the page or HTTP
-        if (!run || rest.length > 1 || (rest.length && rest[0] !== '--merge')) throw new Error('usage: approve <owner/repo#N> [--merge]');
-        out(rest.length ? approveMerge(run) : approveSpec(run)); break;
+      case 'approve': // approve <owner/repo#N> [--merge|--reject]: you approve (or reject) a local item's spec, or approve a waiting merge, at your own terminal; never an agent, the page or HTTP
+        if (!run || rest.length > 1 || (rest.length && !['--merge', '--reject'].includes(rest[0]!))) throw new Error('usage: approve <owner/repo#N> [--merge|--reject]');
+        out(rest[0] === '--merge' ? approveMerge(run) : approveSpec(run, undefined, rest[0] === '--reject' ? 'reject' : 'approve')); break;
       case 'item': { // item new <owner/repo> "<title>" [-]: a local item in the clone's untracked .factory/issues (- reads its body from stdin)
         if (run !== 'new' || !rest[0] || !rest[1] || rest.length > 3 || (rest[2] !== undefined && rest[2] !== '-')) throw new Error('usage: item new <owner/repo> "<title>" [-]');
         const [repo, title] = rest as [string, string], t = trackerOf(repo), at = projects()[repo]?.path;
@@ -344,6 +344,7 @@ export async function main(argv: string[]) {
   risk   <run> <planned files...>         does the spec need human approval before building?
   approval <run>                          spec approved since waiting? (GitHub: a trusted "/factory approve|reject" comment; local items: F approve)
   approve <run>                           approve a local item's spec at your own terminal (type the code it shows); meant for you, refused inside agent sessions
+  approve <run> --reject                  reject it instead: the run then records intake rejected; yours only, as above
   approve <run> --merge                   approve merging the reviewed commit of a git project's run F merge left waiting (await-approval), then merge it; yours only, as above
   item new <owner/repo> "<title>" [-]     write a local item in the clone's untracked .factory/issues (- reads its body from stdin)
   postmerge <run>                         CI state of the merge commit on the base branch

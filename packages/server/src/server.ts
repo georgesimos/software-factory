@@ -22,6 +22,8 @@ import { note } from '../../core/src/notes.ts';
 import { measure, withMeasured } from '../../core/src/burn.ts';
 import { logMetrics } from '../../core/src/metrics.ts';
 import { open } from '../../core/src/platform.ts';
+import { specPending, type SpecDecision } from '../../core/src/approve.ts';
+import { inbox } from '../../core/src/inbox.ts';
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { AddressInfo } from 'node:net';
 import { childEnv, getSession, killTree, listSessions, resolveSpec, startSession, stopAll, subscribe } from '../../adapters/sessions.ts';
@@ -58,7 +60,7 @@ export function uiHandle({ method, url, headers = {}, body = '' }: UiRequest, { 
     if (!same(headers['x-factory-token'], token)) return reply(403, { error: 'missing or wrong token' });
     if (headers.origin !== undefined && !hosts.some((h) => headers.origin === `http://${h}`)) return reply(403, { error: 'cross-origin request' });
     if (route === '/runs') return reply(200, { runs: runsData() });
-    if (route === '/state') return reply(200, pageData({ resumable: resumable(), terminal: !!hostModules['node-pty'] })); // what page() embeds, for apps/web; never the token
+    if (route === '/state') return reply(200, pageData({ resumable: resumable(), terminal: !!hostModules['node-pty'], desktop: !!guarded.spec })); // what page() embeds, for apps/web; never the token
     if (route === '/sessions') return reply(200, { sessions: listSessions() });
     if (route === '/metrics') { // #82: burn, outcomes and timing derived from the log; ?project=owner/repo&since=<ISO date>
       const q = (k: string) => u.searchParams.get(k) || undefined;
@@ -128,6 +130,16 @@ export const UI_ROUTES: Record<string, (x: Body) => unknown> = {
     else setRule(scope, key, raw, { ...opts, page: true });
     return onboardConfig();
   },
+  // Approving or rejecting a local item's spec (the inbox) is only requested: the desktop app's main process shows the spec in
+  // its own dialog, asks you to type the project, and writes through decideSpec, as F approve does. Every refusal F approve makes
+  // comes first (an agent session, a GitHub Issues item, a run not waiting, a changed spec); plain F ui then refuses with the command.
+  '/inbox/spec': ({ run, decision }) => {
+    if (typeof run !== 'string' || (decision !== 'approve' && decision !== 'reject')) throw new Error('expected {"run":"owner/repo#N","decision":"approve|reject"}');
+    specPending(run);
+    if (!guarded.spec) throw new Error(`a spec is answered from the desktop app, or at your own terminal: run F approve ${run}${decision === 'reject' ? ' --reject' : ''}`);
+    if (!guarded.spec({ run, decision })) throw new Error('a confirmation is already open in the desktop app: answer it, then ask again');
+    return { requested: decision };
+  },
   '/onboard/automerge': ({ repo, on }) => { // on is typed at the user's terminal (setAutoMerge asks there): never from the page
     if (on === true) throw new Error(`turning auto-merge on is confirmed at your own terminal: run F automerge ${repo} on`);
     setAutoMerge(repo, on); return onboardConfig();
@@ -183,9 +195,9 @@ export const budgetLeft = (b: { usd: number; tokens: number } | null | undefined
 // node-pty and the SDK for terminal and sdk sessions, keyed by package name. Empty until a host that ships them (apps/desktop,
 // main.ts) sets them: packages/adapters' lazy import() can't see apps/desktop's dependencies under pnpm (ADR 0001).
 export const hostModules: Record<string, unknown> = {};
-// Set only by the desktop app's main process (apps/desktop, rule-confirm.ts): it confirms a guarded rule write in a native
+// Set only by the desktop app's main process (apps/desktop: rule-confirm.ts, spec-confirm.ts): it confirms a guarded write in a native
 // dialog, then writes it. In-process, like hostModules: no IPC channel or preload, and the page never sees it.
-export const guarded: { request?: (x: RuleRequest) => boolean } = {}; // false: a dialog is already open
+export const guarded: { request?: (x: RuleRequest) => boolean; spec?: (x: { run: string; decision: SpecDecision }) => boolean } = {}; // false: a dialog is already open
 const checkRepo = (repo: unknown) => {
   const [owner, name, extra] = typeof repo === 'string' ? repo.split('/') : [];
   if (extra !== undefined || !LOGIN.test(owner || '') || !/^(?!\.\.?$)[\w.-]{1,100}$/.test(name || '')) throw new Error('repo must be owner/repo');
@@ -530,7 +542,7 @@ export function pageData(extra: object = {}, { sheet = false, publish = false } 
   const sheetData = sheet ? { metricsLog: sheetMetrics(events, Object.keys(byProject), now, readArchive().filter((a) => !hidden(a.id))) } : {}; // a failure fails the publish: F render --artifact says why
   return { generated: new Date(now).toISOString(), cap: CAP, costCap: COST_CAP, tokenCap: TOKEN_CAP, projects: Object.keys(projects()), metrics: { all: metrics(runs), byProject }, runs, ...ruleData, skills: skillsData(Object.keys(byProject)),
     harnesses: harnesses.map(({ id, label, install }) => ({ id, label, install })), hooks: hooks(), onboard: readOnboard(), fCmd: F_CMD, ...(!F_CMD && { fMissing: true }),
-    autoMerge: Object.fromEntries(Object.keys(projects()).map((r) => [r, autoMergeOn(r)])), ...idea, ...sheetData, ...extra };
+    autoMerge: Object.fromEntries(Object.keys(projects()).map((r) => [r, autoMergeOn(r)])), inbox: inbox(runs), ...idea, ...sheetData, ...extra };
 }
 export function page(extra: object = {}, opts?: { sheet?: boolean; publish?: boolean }) {
   const data = JSON.stringify(pageData(extra, opts)).replace(/</g, '\\u003c'), html = fs.readFileSync(APP_HTML, 'utf8');

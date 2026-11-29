@@ -7,7 +7,7 @@ import type { ShowBox } from './approve-menu.ts';
 // What the dialog says is F's own reading of the change (ruleChange: scope, key, stored value, new value), never the page's
 // words; the one exception is the reason, which is the page's and is shown last, labelled, without control characters.
 // Cancel is the default and the Escape answer. One dialog at a time: a request while one is open is dropped.
-let open = false;
+export const lock = { open: false }; // shared with spec-confirm.ts
 const WORDS: Record<string, [message: (scope: string) => string, button: string, meaning: string]> = {
   'steps.off': [(s) => `Turn review steps off for ${s}?`, 'Turn them off',
     'The factory stops running these reviews on this project from its next review. Code and security reviews always run. It is audited, and F rules unset turns them back on.'],
@@ -34,13 +34,13 @@ const clean = (s: unknown) => String(s ?? '').replace(/[\x00-\x1f\x7f-\x9fâ€‹-â€
 
 /** The server's guarded.request: false while a dialog is open, so the route refuses rather than answering "requested". */
 export function requestRule(req: RuleRequest, show: ShowBox) {
-  if (open) return false;
+  if (lock.open) return false;
   void confirmRule(req, show);
   return true;
 }
 export async function confirmRule(req: RuleRequest, show: ShowBox) {
-  if (open) return null;
-  open = true;
+  if (lock.open) return null;
+  lock.open = true;
   try {
     if (req.skill) return await confirmSkill(req, show);
     const raw = req.unset ? undefined : req.raw, at = { reason: req.reason, until: req.until };
@@ -57,7 +57,7 @@ export async function confirmRule(req: RuleRequest, show: ShowBox) {
   } catch (e) {
     await show({ type: 'error', title: 'Rule change', message: 'Nothing was changed.', detail: (e as Error).message, buttons: ['OK'] });
     return null;
-  } finally { open = false; }
+  } finally { lock.open = false; }
 }
 async function confirmSkill(req: RuleRequest, show: ShowBox) {
   const value = req.unset || req.raw === undefined ? undefined : JSON.parse(req.raw);
