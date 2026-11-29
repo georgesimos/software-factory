@@ -20,7 +20,9 @@ import { procStart, readClaim, statTicks, takeClaim, unclaim } from '../../core/
 
 setup();
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-shome-'));
-const stubEnv = { ...process.env, PATH: [path.join(HERE, 'test', 'bin'), path.dirname(process.execPath)].join(path.delimiter), HOME: home, USERPROFILE: home };
+// Windows spells it Path outside Git Bash; a second, upper-case key would leave the real one first for a case-blind lookup
+const noPath = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH'));
+const stubEnv = { ...noPath, PATH: [path.join(HERE, 'test', 'bin'), path.dirname(process.execPath)].join(path.delimiter), HOME: home, USERPROFILE: home };
 Object.assign(process.env, { PATH: stubEnv.PATH, HOME: home, USERPROFILE: home }); // detect() and login() spawn from this process's PATH
 const claude = harnesses.find((h) => h.id === 'claude-code');
 const HEADLESS_WIN = process.platform === 'win32' && 'headless claude refuses a .cmd shim on Windows (it needs a native claude.exe), and the stub is a node script';
