@@ -622,7 +622,7 @@ test('serve().close(), the desktop app\'s quit: stops the sessions it started (d
   const u = new URL(url), H = { 'x-factory-token': u.searchParams.get('t'), origin: u.origin, 'content-type': 'application/json' };
   process.env.STUB_HANG = '1'; // the stub claude runs until killed
   let id;
-  try { ({ session: id } = await (await fetch(`${u.origin}/api/sessions`, { method: 'POST', headers: H, body: JSON.stringify({ repo: 'acme/app', issue: 91 }) })).json()); }
+  try { ({ session: id } = await (await fetch(`${u.origin}/api/sessions`, { method: 'POST', headers: H, body: JSON.stringify({ repo: 'acme/app', issue: 89 }) })).json()); } // not #91: the #113 log test reads #91, and this killed session would cover its last event on a fast run
   finally { delete process.env.STUB_HANG; }
   assert.equal(getSession(id).state, 'running');
   const s = getSession(id), stop = s.stop, how = [];
