@@ -110,14 +110,16 @@ export async function main(argv: string[]) {
         if (!SLOTS.includes(slot)) throw new Error(`usage: steps <run> ${SLOTS.join('|')} [changed files...]`);
         const r = getRun(run);
         let whole: string[] = [];
-        if (slot === 'build.after') { whole = changeOf(run, r, rest.slice(1)).whole; pickOnce(run, r, whole); } // the first of F steps build.after and F axes picks
+        let sha: string | undefined;
+        if (slot === 'build.after') { const c = changeOf(run, r, rest.slice(1)); whole = c.whole; sha = c.sha; pickOnce(run, r, whole); } // the first of F steps build.after and F axes picks
         const now = getRun(run), { due, steps } = stepsDue(now, slot, whole), plan = availablePlan(Object.fromEntries(steps.map(({ id, slot: _s, when: _w, ...x }) => [id, x])));
-        record(run, 'custom', 'started', { slot, ids: due, iteration: slot === 'spec.after' ? now.iteration + 1 : now.iteration });
+        record(run, 'custom', 'started', { slot, ids: due, iteration: slot === 'spec.after' ? now.iteration + 1 : now.iteration, ...(sha && { sha }) }); // the commit they run on
         out({ slot, due, steps: steps.map((c) => ({ id: c.id, ...plan[c.id] })), ...(due.length && { record: `F step ${run} <id> passed|failed -` }) }); break;
       }
       case 'step': { // step <run> <id> passed|failed - : one custom step's result, the runner's raw reply on stdin; invalid output is a failure
         if (rest.at(-1) !== '-') throw new Error('usage: step <run> <id> passed|failed [--tokens n] [--model id] [--usage json] [--cost-usd x] -   (the runner\'s reply on stdin)');
-        const { status, payload } = stepFromText(run, rest[0]!, rest[1]!, fs.readFileSync(0, 'utf8'));
+        const w = wtInfo(run), head = w && fs.existsSync(w.path) ? git('-C', w.path, 'rev-parse', 'HEAD').trim() : undefined; // a build.after result is for this commit (decide checks it)
+        const { status, payload } = stepFromText(run, rest[0]!, rest[1]!, fs.readFileSync(0, 'utf8'), head);
         usageFlags(rest, payload as Record<string, unknown>);
         record(run, 'custom', status, payload, { fallback });
         out({ status, findings: payload.findings }); break;

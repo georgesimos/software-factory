@@ -8,7 +8,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { HERE } from '../factory.mjs';
 import { io, read, record } from '../../core/src/log.ts';
-import { loosens, rules, setRule } from '../../core/src/rules.ts';
+import { loosens, rules, setRule, unsetRule } from '../../core/src/rules.ts';
 import { readSkills, setSkill, skillChange, skills, skillsFile } from '../../core/src/skills.ts';
 import { projects, projectsFile } from '../../core/src/workspace.ts';
 import { setup } from './setup.mjs';
@@ -211,6 +211,7 @@ test('spec.after: F steps records what is due; build started refuses while one h
   start(RUN);
   assert.throws(() => record(RUN, 'build', 'started'), /acme\/cs#1 has spec\.after custom steps \(lint\) that were never started: run F steps acme\/cs#1 spec\.after, run each step it returns and record it with F step acme\/cs#1 <id> passed\|failed -, then record "build started"/);
   assert.throws(() => F(['event', RUN, 'build', 'started']), /spec\.after custom steps \(lint\) that were never started/, 'F event goes through record()');
+  record(RUN, 'spec', 'passed', { spec: 'x' });
   const out = json(['steps', RUN, 'spec.after']);
   assert.deepEqual([out.slot, out.due, out.steps.map((x) => [x.id, x.use, x.name]), out.record], ['spec.after', ['lint'], [['lint', 'skill', 'spec-lint']], 'F step acme/cs#1 <id> passed|failed -']);
   assert.deepEqual(custom(RUN, 'started').map((e) => [e.slot, e.ids, e.iteration]), [['spec.after', ['lint'], 1]], 'the build it comes before');
@@ -228,7 +229,7 @@ test('F step has F review\'s contract: output outside it records a failure, neve
   reset();
   setSkill('acme/cs', 'steps.custom', [LINT, { ...SMOKE, slot: 'spec.after' }], { ask: no });
   const RUN = 'acme/cs#2';
-  start(RUN); json(['steps', RUN, 'spec.after']);
+  start(RUN); record(RUN, 'spec', 'passed', { spec: 'x' }); json(['steps', RUN, 'spec.after']);
   assert.throws(() => step(RUN, 'e2e'), /custom step "e2e" is not due now/);
   const s1 = step(RUN, 'lint', 'passed', 'looks fine to me');
   assert.deepEqual([s1.status, s1.findings[0].issue.startsWith('reviewer output invalid: ')], ['failed', true], 'prose: a failure');
@@ -242,10 +243,10 @@ test('F step has F review\'s contract: output outside it records a failure, neve
   assert.throws(() => step(RUN, 'smoke'), /a failed result for custom step "smoke" is already recorded/);
   // the runner's usage comes from its flags, as for F review, before the stdin dash; never from the reply
   const r = 'acme/cs#2b';
-  start(r); json(['steps', r, 'spec.after']);
+  start(r); record(r, 'spec', 'passed', { spec: 'x' }); json(['steps', r, 'spec.after']);
   assert.equal(json(['step', r, 'lint', 'passed', '--tokens', '1200', '--model', 'claude-sonnet-5-5', '-'], JSON.stringify({ id: 'lint', verdict: 'passed', findings: [], tokens: 9 })).status, 'passed');
   assert.deepEqual([custom(r, 'passed')[0].tokens, custom(r, 'passed')[0].model], [1200, 'claude-sonnet-5-5']);
-  assert.equal(getRun(r).stage, 'intake', 'a result never moves the stage either');
+  assert.equal(getRun(r).stage, 'spec', 'a result never moves the stage either');
   assert.throws(() => json(['step', r, 'smoke', 'passed', '--tokens', '5'], reply('smoke')), /usage: step <run> <id> passed\|failed/, 'no dash: no reply read');
 });
 
@@ -282,7 +283,7 @@ test('a spec.after failure goes back to spec through the gate, counted as a loop
   const RUN = 'acme/cs#4';
   start(RUN);
   for (let i = 1; i <= 3; i++) {
-    json(['steps', RUN, 'spec.after']);
+    record(RUN, 'spec', 'passed', { spec: 'x' }); json(['steps', RUN, 'spec.after']);
     step(RUN, 'lint', 'failed');
     record(RUN, 'build', 'started'); // a failed step has a result: the run goes on, and the gate sends it back
     F(['axes', RUN, 'src/a.ts', 'src/a.test.ts']); pass(RUN, ['code', 'security']);
@@ -300,7 +301,7 @@ test('a build loop-back keeps the spec and its spec.after results: nothing to ru
   reset();
   setSkill('acme/cs', 'steps.custom', [LINT], { ask: no });
   const RUN = 'acme/cs#5';
-  start(RUN); json(['steps', RUN, 'spec.after']); step(RUN, 'lint');
+  start(RUN); record(RUN, 'spec', 'passed', { spec: 'x' }); json(['steps', RUN, 'spec.after']); step(RUN, 'lint');
   record(RUN, 'build', 'started'); F(['axes', RUN, 'src/a.ts']);
   for (const a of ['code', 'security']) record(RUN, 'review', 'failed', { axis: a, verdict: 'failed', findings: [{ severity: 'high', route: 'build', issue: 'x' }] });
   assert.equal(json(['gate', RUN]).next, 'build');
@@ -410,7 +411,7 @@ test('a custom step only adds work: every one passing never stands in for a requ
   reset();
   setSkill('acme/cs', 'steps.custom', [LINT, SMOKE], { ask: no });
   const RUN = 'acme/cs#40';
-  start(RUN); json(['steps', RUN, 'spec.after']); step(RUN, 'lint');
+  start(RUN); record(RUN, 'spec', 'passed', { spec: 'x' }); json(['steps', RUN, 'spec.after']); step(RUN, 'lint');
   record(RUN, 'build', 'started');
   json(['steps', RUN, 'build.after', 'src/a.ts']); step(RUN, 'smoke');
   F(['axes', RUN, 'src/a.ts']);
@@ -437,4 +438,163 @@ test('a failed step with a when stays due on the next build even when the new ch
   const { customOf } = await import('../../core/src/custom.ts');
   const cfg = { 'acme/cs': { 'steps.custom': [SMOKE] }, 'acme/cs@hot': { name: 'Hot', rules: { match: { value: [{ labels: ['hotfix'] }] } }, 'steps.custom': [LINT, { ...SMOKE, id: 'quick' }] } };
   assert.deepEqual(Object.fromEntries(Object.entries(customOf('acme/cs', ['hot'], cfg)).map(([k, v]) => [k, v.map((c) => c.id)])), { 'spec.after': [], 'build.after': ['smoke', 'quick'] });
+});
+
+// ---- review of #155 ----
+const disk = (scope, key) => JSON.parse(fs.readFileSync(skillsFile(), 'utf8'))[scope]?.[key];
+test('a write never removes what the read side dropped: unrelated writes keep it on disk, and replacing or unsetting that list is human-only, typed and audited', async () => {
+  reset();
+  hot();
+  const { applyPreset } = await import('../../core/src/skills.ts'), { droppedFor } = await import('../../core/src/rules.ts');
+  const BROKEN = [SMOKE, { ...E2E, bogus: 1 }], cfg = JSON.parse(fs.readFileSync(skillsFile(), 'utf8'));
+  cfg['acme/cs'] = { ...cfg['acme/cs'], 'steps.custom': BROKEN, 'axes.extra': [A11Y] };
+  cfg['acme/cs@hot'] = { ...cfg['acme/cs@hot'], 'axes.on': ['review.ux', 'review.ux'], 'axes.extra': [{ ...A11Y, name: 'hot-a11y' }] }; // a broken list, and a duplicate of the project's axis
+  fs.writeFileSync(skillsFile(), JSON.stringify(cfg));
+  readSkills();
+  assert.equal(droppedFor('acme/cs').length, 3);
+  asAgent(() => {
+    setSkill('acme/cs', 'build', { use: 'skill', name: 'my-build' }, { ask: no });
+    setRule('acme/cs', 'guide.build', 'small commits', { ask: no });
+    applyPreset('all-claude-lean', 'default');
+    setSkill('acme/other', 'review.ux', { use: 'skill', name: 'ux' }, { ask: no });
+  });
+  assert.deepEqual(disk('acme/cs', 'steps.custom'), BROKEN, 'unrelated writes keep it on disk as it is');
+  assert.deepEqual(disk('acme/cs@hot', 'axes.on'), ['review.ux', 'review.ux']);
+  assert.deepEqual(disk('acme/cs@hot', 'axes.extra'), [{ ...A11Y, name: 'hot-a11y' }]);
+  assert.equal(disk('acme/cs', 'build').name, 'my-build', 'and write what they change');
+  readSkills();
+  assert.equal(droppedFor('acme/cs').length, 3, 'decide still escalates');
+  // replacing or unsetting a list with a dropped entry counts as removing it
+  for (const [scope, key, v, doing] of [['acme/cs', 'steps.custom', [SMOKE], 'removing a custom step'], ['acme/cs', 'steps.custom', undefined, 'removing a custom step'],
+    ['acme/cs', 'steps.custom', [SMOKE, E2E], 'replacing custom steps F could not read'], ['acme/cs@hot', 'axes.on', ['review.ux'], 'replacing added reviews F could not read'],
+    ['acme/cs@hot', 'axes.extra', [{ ...A11Y, axis: 'perf' }], 'removing an added review step']]) {
+    assert.throws(() => asAgent(() => setSkill(scope, key, v, { reason: 'x', ask: no })), new RegExp(`^Error: ${doing} must come from you`), `${scope} ${key}`);
+    assert.throws(() => setSkill(scope, key, v, { ask: no }), new RegExp(`${doing} needs a reason`));
+    assert.equal(skillChange(scope, key, v).doing, doing);
+  }
+  assert.deepEqual(skillChange('acme/cs', 'steps.custom', [SMOKE]).stored, BROKEN, 'what is stored, as the file has it');
+  let asked = '';
+  setSkill('acme/cs', 'steps.custom', [SMOKE, E2E], { reason: 'fix the typo', ask: (p) => { asked = p; return 'acme/cs'; } });
+  assert.match(asked, /steps\.custom: smoke \(build\.after\), e2e \(build\.after, when apps\/web\/\*\*\) -> /);
+  assert.deepEqual(disk('acme/cs', 'steps.custom'), [SMOKE, E2E]);
+  assert.equal(read().findLast((e) => e.stage === 'rules' && e.run === 'acme/cs').reason, 'fix the typo');
+  const raw = JSON.parse(fs.readFileSync(skillsFile(), 'utf8')), off = { value: ['review.code'], reason: 'x', setBy: 'acme', setAt: '2026-01-01T00:00:00Z' };
+  raw['acme/cs'].rules = { ...raw['acme/cs'].rules, 'steps.off': off }; // nothing in it can be off: dropped on read
+  fs.writeFileSync(skillsFile(), JSON.stringify(raw));
+  setRule('acme/cs', 'diffCap', '100', { reason: 'small' }); unsetRule('acme/cs', 'diffCap', { reason: 'back' });
+  assert.deepEqual(disk('acme/cs', 'rules')?.['steps.off'], off, 'a rules write that empties the bag keeps the rule the read side dropped');
+  setSkill('acme/cs@hot', 'axes.on', undefined, { reason: 'none needed', ask: yes('acme/cs@hot') });
+  assert.equal(disk('acme/cs@hot', 'axes.on'), undefined, 'an unset of a dropped list removes it from the file');
+  assert.equal(read().findLast((e) => e.stage === 'rules' && e.run === 'acme/cs@hot').status, 'unset');
+});
+
+test('a build.after result is for the commit it ran on: decide escalates unless every one is for the reviewed commit; spec.after needs a passed spec in its phase', () => {
+  reset();
+  setSkill('acme/cs', 'steps.custom', [LINT, { ...E2E, when: undefined }], { ask: no });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-cs-')), env = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const g = (cwd, ...a) => execFileSync('git', a, { cwd, env: { ...process.env, ...env }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const origin = path.join(root, 'origin.git'), clone = path.join(root, 'clone');
+  g(root, 'init', '-q', '--bare', '-b', 'main', origin); g(root, 'clone', '-q', origin, clone);
+  fs.writeFileSync(path.join(clone, 'a.txt'), '1'); g(clone, 'add', '.'); g(clone, 'commit', '-qm', 'init'); g(clone, 'push', '-q', 'origin', 'HEAD:main');
+  const RUN = 'acme/cs#60';
+  start(RUN);
+  assert.throws(() => F(['steps', RUN, 'spec.after']), /spec\.after steps run once the spec has passed: record "spec passed" first/);
+  record(RUN, 'spec', 'passed', { spec: 'x' });
+  json(['steps', RUN, 'spec.after']); step(RUN, 'lint');
+  const wt = JSON.parse(F(['worktree', RUN, clone], env)).path;
+  record(RUN, 'build', 'started');
+  record(RUN, 'build', 'opened', { pr: 'https://github.com/acme/cs/pull/60' });
+  fs.writeFileSync(path.join(wt, 'b.txt'), '2'); g(wt, 'add', '.'); g(wt, 'commit', '-qm', 'A');
+  const A = g(wt, 'rev-parse', 'HEAD').trim();
+  json(['steps', RUN, 'build.after']); step(RUN, 'e2e');
+  assert.deepEqual(custom(RUN).filter((e) => e.slot === 'build.after').map((e) => [e.status, e.sha]), [['started', A], ['passed', A]], 'F records HEAD');
+  fs.writeFileSync(path.join(wt, 'c.txt'), '3'); g(wt, 'add', '.'); g(wt, 'commit', '-qm', 'B'); // pushed after the step ran, with no new build
+  const B = g(wt, 'rev-parse', 'HEAD').trim();
+  pass(RUN, JSON.parse(F(['axes', RUN])).axes);
+  assert.equal(json(['gate', RUN]).status, 'passed');
+  const r = getRun(RUN), f = factsFor(r, ['src/a.ts', 'src/a.test.ts']), on = (x) => decide(x, { ...f, autoMerge: true, association: 'OWNER', checks: 'pass', additions: 10, deletions: 2 });
+  assert.equal(r.reviewedSha, B);
+  const d = on(r);
+  assert.equal(d.action, 'escalate');
+  assert.ok(d.reasons.includes(`custom step e2e passed on ${A.slice(0, 7)}, not on the reviewed commit ${B.slice(0, 7)}`), d.reasons.join('\n'));
+  const ok = on({ ...r, reviewedSha: A });
+  assert.equal(ok.action, 'merge', `reviewed on the commit it ran on, it merges: ${ok.reasons.join('; ')}`);
+  const bare = on({ ...r, reviewedSha: A, events: r.events.map((e) => (e.stage === 'custom' ? { ...e, sha: undefined } : e)) });
+  assert.ok(bare.reasons.includes(`custom step e2e passed on no recorded commit, not on the reviewed commit ${A.slice(0, 7)}`), bare.reasons.join('\n'));
+  // spec.after after a loop-back to spec: nothing is due until the new spec has passed
+  const R2 = 'acme/cs#61';
+  start(R2); record(R2, 'spec', 'passed', { spec: 'x' }); json(['steps', R2, 'spec.after']); step(R2, 'lint', 'failed');
+  record(R2, 'build', 'started'); json(['steps', R2, 'build.after', 'src/a.ts']); step(R2, 'e2e');
+  pass(R2, JSON.parse(F(['axes', R2, 'src/a.ts'])).axes);
+  assert.equal(json(['gate', R2]).next, 'spec');
+  assert.throws(() => F(['steps', R2, 'spec.after']), /record "spec passed" first/, 'not against the old spec');
+  record(R2, 'spec', 'passed', { spec: 'y' });
+  assert.deepEqual(json(['steps', R2, 'spec.after']).due, ['lint']);
+});
+
+test('axes.extra globs are checked as custom steps\' are, and the dialog and the typed prompt show a setting without control or bidi characters', async () => {
+  reset();
+  hot();
+  for (const when of [['src/**\n\nNothing is removed'], ['src/‮**'], ['x'.repeat(201)], Array.from({ length: 21 }, (_, i) => `s${i}/**`)]) {
+    for (const scope of ['acme/cs', 'acme/cs@hot', 'default']) assert.throws(() => setSkill(scope, 'axes.extra', [{ ...A11Y, when }], { ask: no }), /extra axis "a11y": when must be 1-20 globs/, `${scope} ${JSON.stringify(when)}`);
+  }
+  const { shownSkill } = await import('../../core/src/skills.ts');
+  assert.equal(shownSkill('axes.extra', [{ axis: 'a11y', when: ['src/**\n\nNothing is removed‮'] }]), 'a11y (when src/**  Nothing is removed )');
+});
+
+test('a custom step\'s or a review\'s brief is stamped on its result by file name only', () => {
+  reset();
+  const home = path.join(os.homedir(), 'briefs');
+  setSkill('acme/cs', 'steps.custom', [{ ...SMOKE, use: 'brief', path: path.join(home, 'smoke.md'), name: undefined }], { ask: no });
+  setSkill('acme/cs', 'review.ux', { use: 'brief', path: path.join(home, 'ux.md') }, { ask: no });
+  const RUN = 'acme/cs#62';
+  start(RUN); record(RUN, 'build', 'started');
+  json(['steps', RUN, 'build.after', 'src/components/B.tsx']); step(RUN, 'smoke');
+  F(['axes', RUN, 'src/components/B.tsx']); F(['review', RUN, 'ux'], {}, JSON.stringify({ axis: 'ux', verdict: 'passed', findings: [] }));
+  assert.equal(custom(RUN, 'passed')[0].runner.path, 'smoke.md');
+  assert.equal(read().findLast((e) => e.run === RUN && e.axis === 'ux').runner.path, 'ux.md');
+  assert.ok(!JSON.stringify(read().filter((e) => e.run === RUN)).includes(os.homedir()));
+});
+
+test('a pipeline\'s custom step and its own extra axis share the id namespace too', () => {
+  reset();
+  hot();
+  setSkill('acme/cs@hot', 'axes.extra', [A11Y], { ask: no });
+  assert.throws(() => setSkill('acme/cs@hot', 'steps.custom', [{ ...SMOKE, id: 'a11y' }], { ask: no }), /acme\/cs@hot: "a11y" is both a custom step and an extra axis/);
+});
+
+test('F step records into the open phase: a step moved from spec.after to build.after is answered at build.after', () => {
+  reset();
+  const X = { id: 'x', slot: 'spec.after', use: 'skill', name: 'x' };
+  setSkill('acme/cs', 'steps.custom', [X], { ask: no });
+  const RUN = 'acme/cs#63';
+  start(RUN); record(RUN, 'spec', 'passed', { spec: 'x' }); json(['steps', RUN, 'spec.after']); step(RUN, 'x');
+  record(RUN, 'build', 'started');
+  setSkill('acme/cs', 'steps.custom', [{ ...X, slot: 'build.after' }], { reason: 'after build now', ask: yes('acme/cs') });
+  assert.deepEqual(json(['steps', RUN, 'build.after', 'src/a.ts']).due, ['x']);
+  assert.equal(step(RUN, 'x').status, 'passed');
+  assert.deepEqual(custom(RUN, 'passed').map((e) => e.slot), ['spec.after', 'build.after']);
+  F(['axes', RUN, 'src/a.ts']);
+});
+
+test('over HTTP a guarded skills write with no reason is refused before any dialog opens', () => {
+  reset();
+  setSkill('acme/cs', 'steps.custom', [LINT, E2E], { ask: no });
+  const tok = 's'.repeat(32), ctx = { token: tok, port: 4545 }, H = { host: '127.0.0.1:4545', origin: 'http://127.0.0.1:4545', 'content-type': 'application/json', 'x-factory-token': tok };
+  const post = (body) => JSON.parse(uiHandle({ method: 'POST', url: '/api/skills', headers: H, body: JSON.stringify(body) }, ctx).body);
+  const asked = []; guarded.request = (x) => { asked.push(x); return true; };
+  try { assert.match(post({ scope: 'acme/cs', step: 'steps.custom', runner: [LINT] }).error, /removing a custom step needs a reason/); } finally { delete guarded.request; }
+  assert.deepEqual(asked, []);
+});
+
+test('a model the harness no longer offers is dropped on read without guarding the list: adding a step stays free; a broken axes.extra is dropped and escalates', async () => {
+  reset();
+  const cfg = JSON.parse(fs.readFileSync(skillsFile(), 'utf8'));
+  cfg['acme/cs'] = { 'steps.custom': [{ ...SMOKE, model: 'claude-retired-1' }], 'axes.extra': [{ ...A11Y, when: ['src/**\n\nNothing is removed'] }] };
+  fs.writeFileSync(skillsFile(), JSON.stringify(cfg));
+  asAgent(() => setSkill('acme/cs', 'steps.custom', [SMOKE, LINT], { ask: no }));
+  assert.deepEqual(disk('acme/cs', 'steps.custom').map((x) => x.id), ['smoke', 'lint']);
+  const { droppedFor } = await import('../../core/src/rules.ts');
+  assert.equal(readSkills()['acme/cs']['axes.extra'], undefined, 'every command still reads the file');
+  assert.match(droppedFor('acme/cs').join('\n'), /acme\/cs\.axes\.extra is ignored: .*when must be 1-20 globs, so it adds no reviews/);
 });

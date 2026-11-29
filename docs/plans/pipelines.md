@@ -91,7 +91,7 @@ Turning a step off is a loosening, so it is a rule. That gives it, with no new m
 
 | Slot | Runs | On failure |
 |---|---|---|
-| `spec.after` | after the spec is written, before the approval wait or build | back to spec, counted as a loop like a gate loop-back (`CAP` still bounds it) |
+| `spec.after` | after the spec has passed (a risky spec once it is approved), before build | back to spec, counted as a loop like a gate loop-back (`CAP` still bounds it) |
 | `build.after` | after build's checks pass, before `F axes` | back to build, as a gate loop-back |
 | review (existing) | in parallel with the review axes | the gate fails that axis. This slot is `axes.extra`, unchanged, so there is no second store |
 | after merge (existing) | after `F postmerge` passes | `F revert`. This slot is the `postmerge` runner, unchanged |
@@ -104,6 +104,7 @@ Rules for custom steps:
 **Core enforces that custom steps run, as it does for the review axes.** The UI and SKILL.md don't.
 - **What's due:** `F steps RUN <slot>` works out which custom steps are due this iteration. That is the slot's list, with `when` matched against the same diff `F axes` uses. It records them on a `custom started {slot, ids, iteration}` event, which it owns as `F axes` owns `review started`.
 - **Results:** `F step RUN <id> passed|failed -` records one step's result, keyed by its `id`, so two steps in one slot are never confused. `F event` refuses these stages, as it refuses axis verdicts.
+- **Which commit:** `F steps RUN spec.after` and its results need a `spec passed` in the phase, so after a loop-back to spec they wait for the new spec. `build.after`'s `custom started` and each result carry the worktree's HEAD, and `decide()` escalates unless every `build.after` pass is for the reviewed commit.
 - **Missing records:**
   - **Before build:** `F event RUN build started` refuses while a due `spec.after` step has no result. It also refuses when that slot was never recorded this iteration but the resolved list isn't empty.
   - **Before review:** `F axes` refuses in the same cases for `build.after`.
@@ -193,7 +194,7 @@ The page draws its graph from this field, from `rules` and from `GET /api/state`
 
 **SKILL.md, rewritten in PR 6:**
 - **Setup:** step 0.3 keeps `pipeline` with `plan`.
-- **Custom steps:** after §2's spec is written, run `F steps RUN spec.after`; after §3's checks, run `F steps RUN build.after`. Run each step it returns. Each one gets `F notes` and its guidance like any step, and its result is recorded with `F step RUN <id> passed|failed -`.
+- **Custom steps:** once §2's spec has passed (a risky spec once it is approved), run `F steps RUN spec.after`; after §3's checks, run `F steps RUN build.after`. Run each step it returns. Each one gets `F notes` and its guidance like any step, and its result is recorded with `F step RUN <id> passed|failed -`.
 - **Review:** §4 is unchanged. `F axes` already returns the axes minus the turned-off ones, and the gate checks only recorded axes.
 - **Ground rule:** "Run `F rules set … steps.off` only when the user asks in chat, with their reason". It is the existing rules ground rule, naming the new key.
 

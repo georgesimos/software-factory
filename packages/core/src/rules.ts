@@ -304,11 +304,11 @@ export function pipelinePass(cfg: unknown): unknown {
       if (pipe && !PIPELINE_KEYS.includes(k)) ignore(k, PIPELINE_HOLDS, k === 'steps.custom');
       else if (k === 'name' && (!pipe || !NAME_OK(s.name))) ignore(k, pipe ? 'a name is 1-60 characters of text' : 'only a pipeline (owner/repo@id) has a name');
       else if (k === 'axes.on' && !pipe) ignore(k, 'axes.on is a pipeline\'s (owner/repo@id)');
-      else if (k === 'steps.custom' || k === 'axes.on') { // §4: a broken list is dropped whole, and decide escalates while it is
+      else if (k === 'steps.custom' || k === 'axes.on' || k === 'axes.extra') { // §4: a broken list is dropped whole, and decide escalates while it is
         try {
           checkStep(k, s[k], `skills.json ${scope}.${k}`);
           if (pipe && k === 'steps.custom' && (s[k] as { slot?: unknown }[]).some((x) => x.slot === 'spec.after')) throw new Error('spec.after custom steps are the project\'s only');
-        } catch (e) { ignore(k, `${(e as Error).message.replace(/^skills\.json \S+: /, '')}, so ${k === 'axes.on' ? 'it adds no reviews' : 'that scope runs the built-in pipeline'}`, true); }
+        } catch (e) { ignore(k, `${(e as Error).message.replace(/^skills\.json \S+: /, '')}, so ${k === 'steps.custom' ? 'that scope runs the built-in pipeline' : 'it adds no reviews'}`, true); }
       }
     }
     if (!isObj(s.rules)) return [scope, s];

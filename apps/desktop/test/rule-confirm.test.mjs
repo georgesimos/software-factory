@@ -133,8 +133,8 @@ test('a guarded skills write (pipelines slice 5): removing a custom step or an a
   const s = stub([1]);
   await confirmRule({ scope: 'acme/app', key: 'steps.custom', raw: JSON.stringify([LINT]), unset: false, reason: 'smoke is flaky', skill: true }, s.show);
   assert.deepEqual([s.seen[0].type, s.seen[0].message, s.seen[0].buttons, s.seen[0].defaultId], ['warning', 'Remove custom steps for acme/app?', ['Cancel', 'Remove them'], 0]);
-  assert.equal(s.seen[0].detail, 'Project: acme/app\nSetting: steps.custom\nNow: lint (spec.after), smoke (build.after)\nAfter: lint (spec.after)\n\n'
-    + 'The factory stops running these checks on this project from its next run. It is audited.\n\nReason, as typed on the page: smoke is flaky');
+  assert.equal(s.seen[0].detail, 'Project: acme/app\nSetting: steps.custom\nChange: removing a custom step\nNow: lint (spec.after), smoke (build.after)\nAfter: lint (spec.after)\n\n'
+    + 'The factory stops running these checks on this project from its next run, or runs them on fewer changes. It is audited.\n\nReason, as typed on the page: smoke is flaky');
   assert.deepEqual(readSkills()['acme/app']['steps.custom'].map((x) => x.id), ['lint']);
   const ev = read().filter((e) => e.stage === 'rules').at(-1);
   assert.deepEqual([ev.key, ev.reason, ev.setBy], ['steps.custom', 'smoke is flaky', 'stub-user']);
@@ -153,6 +153,35 @@ test('a guarded skills write (pipelines slice 5): removing a custom step or an a
   const a = stub([1]);
   await confirmRule({ scope: 'acme/app@hot', key: 'axes.on', unset: true, reason: 'not needed', skill: true }, a.show);
   assert.deepEqual([a.seen[0].message, a.seen[0].buttons[1]], ['Remove added reviews for acme/app@hot?', 'Remove them']);
-  assert.match(a.seen[0].detail, /^Project: acme\/app@hot\nSetting: axes\.on\nNow: review\.ux\nAfter: nothing\n/);
+  assert.match(a.seen[0].detail, /^Project: acme\/app@hot\nSetting: axes\.on\nChange: removing an added review step\nNow: review\.ux\nAfter: nothing\n/);
   assert.equal(readSkills()['acme/app@hot']['axes.on'], undefined);
+});
+
+test('a guarded skills dialog shows the change F computed: what runs now and after, and what it does; a change to the project or default while it is open is refused; a bad reason opens none', async () => {
+  const E2E = { id: 'e2e', slot: 'build.after', use: 'skill', name: 'e2e' }, ask = { reason: 'set up', ask: () => 'default' };
+  setSkill('default', 'steps.custom', [E2E]);
+  const narrow = (x = {}) => ({ scope: 'acme/dlg', key: 'steps.custom', raw: JSON.stringify([{ ...E2E, when: ['docs/**'] }]), unset: false, reason: 'only docs', skill: true, ...x });
+  const s = stub([0]);
+  assert.equal(await confirmRule(narrow(), s.show), null);
+  assert.deepEqual([s.seen[0].message, s.seen[0].buttons], ['Narrow when custom steps run for acme/dlg?', ['Cancel', 'Narrow it']]);
+  assert.match(s.seen[0].detail, /^Project: acme\/dlg\nSetting: steps\.custom\nChange: narrowing when a custom step runs\nNow: e2e \(build\.after\)\nAfter: e2e \(build\.after, when docs\/\*\*\)\n/);
+  const r = stub([1]);
+  const show = async (box) => { if (box.type === 'warning') setSkill('default', 'steps.custom', [E2E, { ...E2E, id: 'more' }]); return r.show(box); };
+  assert.equal(await confirmRule(narrow(), show), null);
+  assert.match(r.seen.at(-1).detail, /changed while the dialog was open/);
+  assert.equal(readSkills()['acme/dlg'], undefined, 'nothing written');
+  for (const reason of [undefined, ' ', 'x'.repeat(201)]) {
+    const e = stub([1]);
+    assert.equal(await confirmRule(narrow({ reason }), e.show), null);
+    assert.deepEqual(e.seen.map((b) => b.type), ['error'], 'no confirmation is shown');
+    assert.match(e.seen[0].detail, /narrowing when a custom step runs needs a reason/);
+  }
+  const raw = JSON.parse(fs.readFileSync(skillsFile(), 'utf8')); // a list the read side drops: the dialog shows it as stored
+  raw['acme/dlg'] = { 'steps.custom': [{ ...E2E, id: 'Bad' }] };
+  fs.writeFileSync(skillsFile(), JSON.stringify(raw));
+  const d = stub([0]);
+  await confirmRule({ scope: 'acme/dlg', key: 'steps.custom', unset: true, reason: 'broken', skill: true }, d.show);
+  assert.match(d.seen[0].detail, /\nChange: removing a custom step\nStored, which F could not read: Bad \(build\.after\)\nNow: e2e \(build\.after\), more \(build\.after\)\nAfter: e2e \(build\.after\), more \(build\.after\)\n/);
+  delete raw['acme/dlg']; fs.writeFileSync(skillsFile(), JSON.stringify(raw));
+  setSkill('default', 'steps.custom', undefined, ask);
 });

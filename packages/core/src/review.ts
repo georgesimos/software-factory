@@ -29,7 +29,7 @@ export function runnerStamp(run: string, stage: string, axis?: string, fallback?
   const repo = run.split(/[#:@]/)[0] as string, { plan, extra } = skills(repo), all = allOf(repo); // split always has a first part
   const found: StepRunner & Partial<ExtraAxisRunner> & { id?: string; slot?: string } = plan[key as keyof typeof plan] || [...extra, ...all.extra].find((x) => x.axis === axis) as ExtraAxisRunner | undefined
     || (stage === 'custom' ? all.custom.find((c) => c.id === id) : undefined) || { use: 'default' };
-  const { axis: _a, when: _w, id: _i, slot: _s, ...runner } = found;
+  const { axis: _a, when: _w, id: _i, slot: _s, ...own } = found, runner = typeof own.path === 'string' ? { ...own, path: own.path.split(/[\\/]/).pop() } : own; // a brief by its file name: a local path never goes in an event
   if (fallback) return { runner: { use: 'default', fallback: { from: runner, reason: String(fallback).slice(0, 200) } } };
   return runner.use === 'default' && !runner.model ? {} : { runner }; // the configured model; the payload's `model` is the measured one
 }

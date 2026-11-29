@@ -163,6 +163,7 @@ export function decide(r: Run, f: Facts) {
   const cc = customCheck(r, f.custom?.live);
   for (const id of cc.missing) why.push(`custom step ${id} has no result`);
   for (const x of cc.failed) why.push(`custom step ${x.id} (${x.slot}) failed`);
+  for (const [id, sha] of Object.entries(cc.builtOn)) if (!sha || sha !== r.reviewedSha) why.push(`custom step ${id} passed on ${sha ? sha.slice(0, 7) : 'no recorded commit'}, not on the reviewed commit ${r.reviewedSha ? String(r.reviewedSha).slice(0, 7) : '(none recorded)'}`);
   for (const id of f.custom?.due ?? []) if (!cc.passed.includes(id) && !cc.missing.includes(id) && !cc.failed.some((x) => x.id === id)) why.push(`custom step ${id} is due on the reviewed change but has no passing result`);
   for (const w of f.custom?.dropped ?? []) why.push(`${w}: a check the owner asked for is missing, so the factory doesn't merge on its own`);
   if (why.length) return { action: 'escalate', reasons: [...why, ...asks, ...notes] };

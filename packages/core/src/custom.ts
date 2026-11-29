@@ -39,7 +39,7 @@ export function phase(events: FactoryEvent[], slot: Slot, back = 0): FactoryEven
   const at = events.flatMap((e, i) => (e.stage === 'build' && e.status === 'started' ? [i] : [])), k = at.length - 1 - back;
   return k < 0 ? null : events.slice(at[k]! + 1, at[k + 1] ?? events.length);
 }
-export interface StepResult { status: 'passed' | 'failed'; invalid: boolean; findings: Finding[] }
+export interface StepResult { status: 'passed' | 'failed'; invalid: boolean; findings: Finding[]; sha?: string }
 /** What a phase recorded for a slot: whether F steps ran, what it made due (union: once due, due for the phase) and each result. */
 export function slotState(events: FactoryEvent[], slot: Slot) {
   const due: string[] = [], results: Record<string, StepResult> = {};
@@ -49,7 +49,7 @@ export function slotState(events: FactoryEvent[], slot: Slot) {
     if (e.status === 'started') { recorded = true; for (const id of Array.isArray(e.ids) ? e.ids : []) if (typeof id === 'string' && !due.includes(id)) due.push(id); }
     else if ((e.status === 'passed' || e.status === 'failed') && typeof e.id === 'string') {
       const findings = Array.isArray(e.findings) ? e.findings : [];
-      results[e.id] = { status: e.status, invalid: findings.some((f) => f.issue?.startsWith(INVALID)), findings };
+      results[e.id] = { status: e.status, invalid: findings.some((f) => f.issue?.startsWith(INVALID)), findings, ...(typeof e.sha === 'string' && { sha: e.sha }) };
     }
   }
   return { recorded, due, results };
@@ -57,14 +57,14 @@ export function slotState(events: FactoryEvent[], slot: Slot) {
 /** What a run's custom steps say now, for the gate and decide: per step due in the current phases, missing (no result: a slot
  *  F steps never recorded counts its live steps), failed or passed. live: the slot's ids from config, for a slot never recorded. */
 export function customCheck(r: Pick<Run, 'events'>, live: Partial<Record<Slot, string[]>> = {}) {
-  const evs = thisRun(r.events), out = { missing: [] as string[], failed: [] as { id: string; slot: Slot }[], passed: [] as string[] };
+  const evs = thisRun(r.events), out = { missing: [] as string[], failed: [] as { id: string; slot: Slot }[], passed: [] as string[], builtOn: {} as Record<string, string | undefined> }; // builtOn: the commit each build.after pass ran on
   for (const slot of SLOTS) {
     const ph = phase(evs, slot);
     if (!ph) continue; // build.after before any build: nothing is due yet
     const st = slotState(ph, slot);
     for (const id of st.recorded ? st.due : live[slot] ?? []) {
       const x = st.results[id];
-      if (!x) out.missing.push(id); else if (x.status === 'failed') out.failed.push({ id, slot }); else out.passed.push(id);
+      if (!x) out.missing.push(id); else if (x.status === 'failed') out.failed.push({ id, slot }); else { out.passed.push(id); if (slot === 'build.after') out.builtOn[id] = x.sha; }
     }
   }
   return out;
@@ -85,6 +85,7 @@ export function stepsDue(r: Pick<Run, 'id' | 'events'>, slot: Slot, files: strin
   const evs = thisRun(r.events), ph = phase(evs, slot);
   if (!ph) throw new Error(`${slot} steps run after the build's checks pass: record "build started" first`);
   if (slot === 'spec.after' && ph.some((e) => e.stage === 'build' && e.status === 'started')) throw new Error(`spec.after steps run after the spec is written, before build: ${r.id} already started building on this spec`);
+  if (slot === 'spec.after' && !specPassed(ph)) throw new Error(`spec.after steps run once the spec has passed: record "spec passed" first (for a risky spec, once it is approved)`);
   if (ph.some((e) => e.stage === 'gate')) throw new Error(`${r.id} is already gated: run F steps after the next build`);
   const live = runCustom(r, cfg)[slot], st = slotState(ph, slot), ids = new Set(st.due);
   for (const c of live) if (dueOn(c, files)) ids.add(c.id);
@@ -94,21 +95,25 @@ export function stepsDue(r: Pick<Run, 'id' | 'events'>, slot: Slot, files: strin
   return { due, steps: live.filter((c) => ids.has(c.id)) };
 }
 
+/** A spec passed (or approved) in this spec.after phase: after a loop-back to spec, the old spec's pass doesn't count. */
+const specPassed = (ph: FactoryEvent[]) => ph.some((e) => e.stage === 'spec' && e.status === 'passed');
+const isOpen = (slot: Slot, ph: FactoryEvent[]) => !ph.some((e) => e.stage === 'gate' || slot === 'spec.after' && e.stage === 'build' && e.status === 'started');
 const STEP_KEYS = ['id', 'verdict', 'findings', 'costUsd', 'tokens', 'usage', 'model'];
 /** F step RUN <id> passed|failed: the runner's reply, untrusted text with F review's contract ({id, verdict, findings}). Anything
  *  outside it records a failure, never a pass; it passes only when the word, the verdict and the findings all say so. */
-export function stepFromText(run: string, id: string, word: string, text: unknown) {
+export function stepFromText(run: string, id: string, word: string, text: unknown, sha?: string) {
   if (word !== 'passed' && word !== 'failed') throw new Error('usage: step <run> <id> passed|failed -   (the runner\'s reply on stdin)');
   const r = derive(read())[run];
   if (!r) throw new Error(`no run ${run}`);
-  const evs = thisRun(r.events), found = SLOTS.map((slot) => ({ slot, ph: phase(evs, slot) })).find(({ slot, ph }) => ph && slotState(ph, slot).due.includes(id));
+  const evs = thisRun(r.events), due = SLOTS.map((slot) => ({ slot, ph: phase(evs, slot) })).filter(({ slot, ph }) => ph && slotState(ph, slot).due.includes(id));
+  const found = due.find(({ slot, ph }) => isOpen(slot, ph!)) ?? due[0]; // a step moved to another slot is due in both: the open one takes it
   if (!found) throw new Error(`custom step "${id}" is not due now: F steps ${run} <slot> says which are`);
   const { slot } = found, ph = found.ph!;
   if (ph.some((e) => e.stage === 'gate')) throw new Error(`iteration ${r.iteration} is already gated; its custom steps are frozen`);
   if (slot === 'spec.after' && ph.some((e) => e.stage === 'build' && e.status === 'started')) throw new Error('spec.after results close when build starts');
   const prev = slotState(ph, slot).results[id];
   if (prev && !prev.invalid) throw new Error(`a ${prev.status} result for custom step "${id}" is already recorded; only an invalid one can be replaced`);
-  const at = { id, slot, iteration: slot === 'spec.after' ? r.iteration + 1 : r.iteration }; // the build it comes before, or after
+  const at = { id, slot, iteration: slot === 'spec.after' ? r.iteration + 1 : r.iteration, ...(slot === 'build.after' && sha && { sha }) }; // the build it comes before, or after; the commit it ran on
   try {
     const p = JSON.parse(String(text).trim().replace(/^```(?:json)?\s*\n([^]*)\n```$/, '$1'));
     if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error('not a JSON object');

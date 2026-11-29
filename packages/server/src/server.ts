@@ -95,7 +95,7 @@ export const UI_ROUTES: Record<string, (x: Body) => unknown> = {
   // Removing a custom step or an added review (§5) is only requested, as /onboard/rule does: the desktop confirms and writes it.
   '/skills': ({ scope, step, runner, reason }) => {
     const value = runner === null ? undefined : runner;
-    const c = GUARDED_SKILLS.includes(step) ? skillChange(scope, step, value) : null; // checks it all before any dialog
+    const c = GUARDED_SKILLS.includes(step) ? skillChange(scope, step, value, undefined, guarded.request && { reason }) : null; // checks it all, the reason too, before any dialog
     if (c?.doing && guarded.request) {
       if (!guarded.request({ scope, key: step, raw: JSON.stringify(value), unset: value === undefined, reason, skill: true })) throw new Error('a confirmation is already open in the desktop app: answer it, then ask again');
       return { ...skillsData(runRepos()), requested: c.doing }; }
