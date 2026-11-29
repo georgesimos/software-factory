@@ -30,6 +30,7 @@ import { ciStatus, escalate, openPr } from '../../core/src/changes.ts';
 import { comment, label, labels, similar, split } from '../../core/src/items.ts';
 import { withMeasured } from '../../core/src/burn.ts';
 import { installCli, linkSkill, open } from '../../core/src/platform.ts';
+import { addSchedule, listSchedules, removeSchedule, runSchedule } from '../../core/src/schedule.ts';
 import { pathToFileURL } from 'node:url';
 
 const GATED = new Set(['event', 'review', 'step', 'steps', 'checks', 'notes', 'axes', 'worktree', 'deps', 'gate', 'intake', 'decide', 'merge', 'approval', 'postmerge', 'revert', 'close', 'pr', 'ci', 'escalate', 'label', 'comment', 'split']);
@@ -244,6 +245,16 @@ export async function main(argv: string[]) {
         }
         const s = projectStatus(run || ''); if (!s) throw new Error(`no project ${run}; start one with "new"`); out(s); break;
       }
+      case 'schedule': { // schedule add <owner/repo> next|triage --every … [--keep-awake] | list | remove <id> --reason "…" | run <id> [--dir <state dir>]
+        const at = (f: string) => { const i = rest.indexOf(f); return i < 0 ? undefined : rest.splice(i, 2)[1] ?? ''; };
+        if (run === 'add') { const ka = rest.indexOf('--keep-awake'); if (ka >= 0) rest.splice(ka, 1); const ei = rest.indexOf('--every'), every = ei < 0 ? '' : rest.splice(ei).slice(1).join(' '); // "daily 09:00" quoted or as two words
+          if (rest.length !== 2 || !every) throw new Error('usage: schedule add <owner/repo> next|triage --every <15m|1h|daily HH:MM> [--keep-awake]');
+          out(addSchedule(rest[0]!, rest[1]!, every, { keepAwake: ka >= 0 })); break; }
+        if (run === 'remove') { const reason = at('--reason'); out(removeSchedule(rest[0] ?? '', { reason })); break; }
+        if (run === 'run') { const dir = at('--dir'); if (dir) io.dir = dir; out(runSchedule(rest[0] ?? '')); break; } // the plist names the state dir: its env is PATH and HOME only
+        if (run === 'list' || !run) { out(listSchedules()); break; }
+        throw new Error('usage: schedule add|list|remove|run (F help)');
+      }
       case 'loop': out(await loop(run)); break;
       case 'retire': { const ri = rest.indexOf('--reason'); out(retireIdea(run, ri < 0 ? '' : rest[ri + 1])); break; }
       case 'archive': out(archive(run ? Number(run) : 14)); break;
@@ -356,6 +367,10 @@ export async function main(argv: string[]) {
   close <owner/repo#N> --merged <sha>  a git project's escalated run you merged yourself (at the remote's UI): records the merge; the sha must be the base's commit that brought in the reviewed change; yours only, never an agent's
   project set <owner/repo> host|ci|base <value>|--unset [--reason "…"]  a project's host (github|git), CI provider (github-actions|local|none) or base branch (git hosts; on origin when it has one; --unset: the host's own); yours only, never an agent's; a relaxing change needs --reason, is typed at your terminal, and a verified login on a GitHub project
   retire <owner/repo> --reason "<why>"     hide an idea that never got a repo (a leaked fixture) with a recorded event; the log is never rewritten
+  schedule add <owner/repo> next|triage --every <15m|1h|daily HH:MM> [--keep-awake]  run next or triage on a timer (a macOS LaunchAgent running \`schedule run\`; --keep-awake: caffeinate -i for each tick); yours only, never an agent's
+  schedule list                           the schedules, with each one's last tick (time, result, log)
+  schedule remove <id> --reason "…"       unload and delete one; yours only, audited
+  schedule run <id>                       one tick now (what launchd runs): skipped while its last tick, or a run on the project, is still going
   loop   <owner/repo>                     next issue to build, or stop (first escalation, project budget, session cap, empty queue)
   automerge <owner/repo> on|off           merge on the gates alone, or escalate for you to merge in GitHub (the default; a git project always asks); on is yours only (typed at your terminal), and on GitHub a verified login's
   archive [days=14]                       compact finished runs older than N days

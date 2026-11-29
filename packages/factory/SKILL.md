@@ -443,6 +443,8 @@ Every test runs with `FACTORY_TEST` set and a temp `FACTORY_DIR`. Under `FACTORY
 
 To run the factory unattended, create a routine with `/schedule`. It should run `/software-factory next owner/repo`, plus `triage owner/repo` once a day. Scheduled runs only build issues a human labelled `factory:ready`, or children of a split.
 
+On a Mac, the user can instead run, in their own terminal, `F schedule add owner/repo next|triage --every 1h|daily 09:00 [--keep-awake]`. That adds a LaunchAgent, which runs the same prompt headless in the clone. Adding and removing schedules are refused inside your session, so give the user the command instead of running it. `F schedule list` (read-only) shows each schedule's last tick.
+
 ## Other trackers (Jira, Linear…)
 
 Creating a project's issues, reading open issues and their dependencies (`F issues create`, `F queue`, `F loop`) go through a tracker adapter: add one file under `packages/adapters/trackers/` (see its `README.md`), and a repo host under `packages/adapters/hosts/`. Per-issue intake, comments, labels and splits go through the same adapter (`getItem`, `comment`, `label`, `createIssues`); keep run ids as `<tracker>/<key>`.
