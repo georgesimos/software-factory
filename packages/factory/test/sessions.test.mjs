@@ -968,6 +968,7 @@ test('F start logs, read by their own harness: a clean codex turn isn\'t misread
     record(id, 'intake', 'started', {});
   };
   const go = (id) => { const calls = []; startRun(id, stubEnv, (file, args) => { calls.push(args); return { pid: process.pid, on() { return this; }, unref() {} }; }); return calls[0]; };
+  const head = (a) => process.platform === 'win32' ? a.at(-1).split('" ')[1].split(' ').slice(0, 2) : a.slice(0, 2); // Windows: the harness args inside cmd.exe's /d /s /c line
   const started = JSON.stringify({ type: 'thread.started', thread_id: 'th-1' }), turn = JSON.stringify({ type: 'turn.started' }), init = (sid) => JSON.stringify({ type: 'system', subtype: 'init', session_id: sid });
   log('acme/app#90', [started, turn, JSON.stringify({ type: 'turn.completed', usage: {} }), '2026-11-24T00:00:00Z ERROR after the turn']);
   log('acme/app#91', [started, turn, JSON.stringify({ type: 'turn.failed', error: { message: 'x' } })]);
@@ -978,8 +979,8 @@ test('F start logs, read by their own harness: a clean codex turn isn\'t misread
   assert.deepEqual(['90', '91', '93', '95', '98', '99'].map((n) => resumable().includes(`acme/app#${n}`)), [false, false, false, false, true, true], 'only claude-code sessions are offered: that is what a POST resumes');
   for (const n of ['90', '93', '95']) assert.throws(() => go(`acme/app#${n}`), /already has an active run/, `${n}: clean, or unsure: no auto-resume`);
   assert.throws(() => go('acme/app#91'), /left active by a codex session: claude-code can't resume it/, 'never a codex thread id to claude');
-  assert.deepEqual(go('acme/app#98').slice(0, 2), ['--resume', 'cl-98'], 'a malformed id is skipped, not taken');
-  assert.deepEqual(go('acme/app#99').slice(0, 2), ['--resume', 'cl-99']);
+  assert.deepEqual(head(go('acme/app#98')), ['--resume', 'cl-98'], 'a malformed id is skipped, not taken');
+  assert.deepEqual(head(go('acme/app#99')), ['--resume', 'cl-99']);
   assert.ok(fs.readdirSync(runDir('acme/app#99')).filter((f) => /^headless-.*\.claude-code\.log$/.test(f)).length === 2, 'its own log says claude-code');
 });
 
