@@ -280,3 +280,62 @@ test('review of #158: the store is written whole; an unreadable one throws, and 
   fs.writeFileSync(store, '{}');
   assert.throws(() => removeSchedule(s.id, { reason: 'x', home }), /no schedule/);
 });
+
+// #157: the project page's view of the schedules (GET /api/state) and its remove request (POST /api/schedules/remove).
+const PORT = 4242, ui = { token: 't'.repeat(32), port: PORT };
+const H = { host: `127.0.0.1:${PORT}`, origin: `http://127.0.0.1:${PORT}`, 'x-factory-token': ui.token, 'content-type': 'application/json' };
+const strings = (x) => (typeof x === 'string' ? [x] : x && typeof x === 'object' ? Object.values(x).flatMap(strings) : []);
+// A schedule as add would store it (written directly: add is macOS only), its last tick, and a plist naming a node that is gone.
+function stored(id) {
+  const dir = runDir(`schedule:${id}`), store = path.join(io.dir, 'schedules.json');
+  fs.writeFileSync(store, JSON.stringify({ ...(fs.existsSync(store) ? JSON.parse(fs.readFileSync(store, 'utf8')) : {}),
+    [id]: { id, repo: 'acme/app', mode: 'next', every: '1h', keepAwake: true, createdAt: '2026-11-30T10:00:00.000Z', setBy: os.userInfo().username, via: 'local' } }));
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'last.json'), JSON.stringify({ at: '2026-11-30T11:00:00.000Z', ended: '2026-11-30T11:05:00.000Z', result: 'failed', exit: 1,
+    why: `on ${os.hostname()} as ${os.userInfo().username}: spawn ${path.join(home, 'bin', 'claude')} ENOENT`, log: path.join(dir, 'tick-x.log') }));
+  fs.mkdirSync(path.dirname(plistPath(id, home)), { recursive: true });
+  fs.writeFileSync(plistPath(id, home), plist({ id, every: '1h' }, { node: path.join(home, 'gone', 'node'), home }));
+}
+const withHome = (fn) => { const was = process.env.HOME; process.env.HOME = home; try { return fn(); } finally { process.env.HOME = was; } };
+
+test('#157: GET /api/state carries the schedules with no path, OS user or host name, and says when this is not macOS', { skip: process.platform === 'win32' && 'os.homedir() reads USERPROFILE there' }, async () => {
+  const { uiHandle } = await import('../../server/src/server.ts');
+  stored('1a2b3c4d');
+  const r = withHome(() => uiHandle({ method: 'GET', url: '/api/state', headers: H }, ui));
+  assert.equal(r.status, 200);
+  const { schedules: s } = JSON.parse(r.body);
+  assert.deepEqual(s, { macos: process.platform === 'darwin', list: [{ id: '1a2b3c4d', repo: 'acme/app', mode: 'next', every: '1h', keepAwake: true, installed: true, broken: true,
+    last: { at: '2026-11-30T11:00:00.000Z', ended: '2026-11-30T11:05:00.000Z', result: 'failed', exit: 1, why: 'on [host] as a local user: spawn [local path]' } }] });
+  for (const v of strings(s)) for (const bad of [home, io.dir, os.userInfo().username, os.hostname(), '.plist', '.log']) assert.ok(!v.includes(bad), `${JSON.stringify(v)} holds ${bad}`);
+  fs.writeFileSync(path.join(io.dir, 'schedules.json'), '{"half');
+  const broken = JSON.parse(withHome(() => uiHandle({ method: 'GET', url: '/api/state', headers: H }, ui)).body).schedules;
+  assert.deepEqual(broken, { macos: process.platform === 'darwin', list: [], error: 'the schedules store is unreadable: F schedule list says why' }); // no state-dir path
+  fs.writeFileSync(path.join(io.dir, 'schedules.json'), '{}');
+});
+
+test('#157: a forged remove request is refused without the desktop app\'s confirm; with it, only the id and reason reach main', posix, async () => {
+  const { guarded, uiHandle } = await import('../../server/src/server.ts');
+  stored('5e6f7a8b'); fs.rmSync(LOG, { force: true });
+  const post = (body) => { const r = withHome(() => uiHandle({ method: 'POST', url: '/api/schedules/remove', headers: H, body: JSON.stringify(body) }, ui)); return [r.status, JSON.parse(r.body)]; };
+  const mac = process.platform === 'darwin';
+  assert.deepEqual(post({ id: '5e6f7a8b', reason: 'too noisy' }), [400, { error: mac
+    ? 'a schedule is removed from the desktop app, or at your own terminal: run F schedule remove 5e6f7a8b --reason "…"'
+    : 'scheduling is macOS-only: there is no LaunchAgent here to remove' }]);
+  assert.match(post({ id: '5e6f7a8b' })[1].error, /needs a reason/);
+  assert.match(post({ id: '../../x', reason: 'r' })[1].error, /^no such schedule: F schedule list shows them$/);
+  assert.match(post({ id: 'ffffffff', reason: 'r' })[1].error, /^no such schedule/);
+  const asked = [];
+  guarded.schedule = (x) => { asked.push(x); return asked.length === 1; };
+  try {
+    process.env.CLAUDECODE = '1';
+    try { assert.match(post({ id: '5e6f7a8b', reason: 'r' })[1].error, /must come from you, not from an agent session/); } finally { delete process.env.CLAUDECODE; }
+    if (mac) {
+      assert.deepEqual(post({ id: '5e6f7a8b', reason: 'too noisy', every: '5m', repo: 'evil/x' }), [200, { requested: 'remove' }]);
+      assert.deepEqual(asked, [{ id: '5e6f7a8b', reason: 'too noisy' }], 'only the id and the reason reach main');
+      assert.deepEqual(post({ id: '5e6f7a8b', reason: 'again' }), [400, { error: 'a confirmation is already open in the desktop app: answer it, then ask again' }]);
+    } else assert.deepEqual(asked, [], 'off macOS nothing reaches main');
+  } finally { delete guarded.schedule; }
+  assert.ok(schedules()['5e6f7a8b'] && fs.existsSync(plistPath('5e6f7a8b', home)), 'the route itself never removes');
+  assert.deepEqual(calls(), [], 'nor calls launchctl');
+  fs.writeFileSync(path.join(io.dir, 'schedules.json'), '{}');
+});

@@ -6,6 +6,7 @@ import { loginPath } from './login-path.ts';
 import { approveFromMenu, type ShowBox } from './approve-menu.ts';
 import { requestRule } from './rule-confirm.ts';
 import { requestSpec } from './spec-confirm.ts';
+import { requestSchedule } from './schedule-confirm.ts';
 import { typeBox } from './type-box.ts';
 import { startInbox } from './inbox-ui.ts';
 
@@ -61,6 +62,7 @@ async function start() {
   await host();
   guarded.request = (req) => requestRule(req, showBox); // a guarded rule write the page requested (rule-confirm.ts); in-process, no IPC
   guarded.spec = (req) => requestSpec(req, showBox, typeBox(() => win)); // the inbox's approve or reject (spec-confirm.ts)
+  guarded.schedule = (req) => requestSchedule(req, showBox); // removing a schedule from the project page (schedule-confirm.ts)
   const s = await serve(0); // listen first: the window has nothing to load before this
   close = s.close;
   const origin = new URL(s.url).origin, policy = csp();

@@ -30,7 +30,7 @@ const SKILL_MEANING: Record<string, string> = {
   'axes.on': 'The factory stops running these reviews on this pipeline from its next review. Code and security reviews always run. It is audited.',
   'axes.extra': 'The factory stops running these reviews on this pipeline from its next review. Code and security reviews always run. It is audited.',
 };
-const clean = (s: unknown) => String(s ?? '').replace(/[\x00-\x1f\x7f-\x9f​-‏‪-‮⁦-⁩]/g, ' ').slice(0, 200);
+export const clean = (s: unknown) => String(s ?? '').replace(/[\x00-\x1f\x7f-\x9f​-‏‪-‮⁦-⁩]/g, ' ').slice(0, 200);
 
 /** The server's guarded.request: false while a dialog is open, so the route refuses rather than answering "requested". */
 export function requestRule(req: RuleRequest, show: ShowBox) {

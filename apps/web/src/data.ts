@@ -1,3 +1,4 @@
+import type { SchedulesData } from './Schedules.tsx';
 import { repoOf, type Burn, type BurnCell, type Deploy, type Metrics, type Pipeline, type Run, type StepRunner } from '@software-factory/design-system';
 export type { Pipeline, StepRunner }; // the design system declares them: its pipeline graph draws F's shape
 
@@ -61,8 +62,10 @@ export interface FactoryData {
   autoMerge?: Record<string, boolean>;
   /** core inbox(): the runs waiting for a person (Inbox.tsx). */
   inbox?: unknown;
-  /** F ui in the desktop app, whose main process confirms an inbox approve or reject. */
+  /** F ui in the desktop app, whose main process confirms an inbox approve or reject, and a schedule's removal. */
   desktop?: boolean;
+  /** F ui only (#157): the schedules, read-only, and whether this is macOS (Schedules.tsx). */
+  schedules?: SchedulesData;
   /** The F ui token. Only set when the page was opened from `F ui`; writes need it. */
   token?: string;
 }
