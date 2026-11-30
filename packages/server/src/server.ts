@@ -215,9 +215,10 @@ export const hostModules: Record<string, unknown> = {};
 export const guarded: { request?: (x: RuleRequest) => boolean; spec?: (x: { run: string; decision: SpecDecision }) => boolean; schedule?: (x: { id: string; reason: string }) => boolean } = {}; // false: a dialog is already open
 // GET /api/state's schedules (#157): what the project page shows, picked field by field. Never the plist or log paths, the OS
 // user who added it, or the host name; a tick's why is scrubbed. F schedule list has the rest. Only F ui sends it, not F render.
-const word = (w: string) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi');
+const word = (w: string) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b(?!/)`, 'gi'); // owner/repo#N stays: a login, not the user
 const me = () => { try { return os.userInfo().username; } catch { return ''; } }; // no passwd entry (a container): nothing to hide
-const local = (x: unknown) => {
+const plain = (x: unknown) => typeof x === 'string' ? scrubText(x).slice(0, 300) : undefined;
+const local = (x: unknown) => { // free text (a tick's why): also the host name and the OS user
   if (typeof x !== 'string') return undefined;
   let t = scrubText(x);
   for (const [w, as] of [[os.hostname(), '[host]'], [me(), LOCAL_USER]] as const) if (w.length > 1) t = t.replace(word(w), as);
@@ -227,8 +228,8 @@ export function schedulesData() {
   const macos = process.platform === 'darwin';
   try {
     return { macos, list: listSchedules().map((s) => { const l = s.last && typeof s.last === 'object' ? s.last : null;
-      return { id: s.id, repo: local(s.repo), mode: local(s.mode), every: local(s.every), keepAwake: !!s.keepAwake, installed: s.installed, ...('broken' in s && { broken: true }),
-        last: l && { at: local(l.at), ended: local(l.ended), result: local(l.result), exit: typeof l.exit === 'number' ? l.exit : null, ...(l.why && { why: local(l.why) }) } }; }) };
+      return { id: s.id, repo: plain(s.repo), mode: plain(s.mode), every: plain(s.every), keepAwake: !!s.keepAwake, installed: s.installed, ...('broken' in s && { broken: true }),
+        last: l && { at: plain(l.at), ended: plain(l.ended), result: plain(l.result), exit: typeof l.exit === 'number' ? l.exit : null, ...(l.why && { why: local(l.why) }) } }; }) };
   } catch { return { macos, list: [], error: 'the schedules store is unreadable: F schedule list says why' }; } // its message names the state dir
 }
 const checkRepo = (repo: unknown) => {

@@ -339,3 +339,15 @@ test('#157: a forged remove request is refused without the desktop app\'s confir
   assert.deepEqual(calls(), [], 'nor calls launchctl');
   fs.writeFileSync(path.join(io.dir, 'schedules.json'), '{}');
 });
+
+test('#157 review: a repo owned by a login equal to the OS user is sent as it is; a why keeps its owner/repo#N', { skip: process.platform === 'win32' && 'os.homedir() reads USERPROFILE there' }, async () => {
+  const { uiHandle } = await import('../../server/src/server.ts');
+  const me = os.userInfo().username, repo = `${me}/app`;
+  fs.writeFileSync(path.join(io.dir, 'schedules.json'), JSON.stringify({ '9a9a9a9a': { id: '9a9a9a9a', repo, mode: 'next', every: '1h', createdAt: 'x', setBy: me } }));
+  fs.mkdirSync(runDir('schedule:9a9a9a9a'), { recursive: true });
+  fs.writeFileSync(path.join(runDir('schedule:9a9a9a9a'), 'last.json'), JSON.stringify({ at: 'a', ended: 'b', result: 'skipped', why: `${repo}#3 has a run in progress, by ${me}` }));
+  const [s] = withHome(() => JSON.parse(uiHandle({ method: 'GET', url: '/api/state', headers: H }, ui).body)).schedules.list;
+  assert.equal(s.repo, repo, 'the page filters on it');
+  assert.equal(s.last.why, `${repo}#3 has a run in progress, by a local user`);
+  fs.writeFileSync(path.join(io.dir, 'schedules.json'), '{}');
+});
