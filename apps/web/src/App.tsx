@@ -9,6 +9,7 @@ import { Panel } from './Panel.tsx';
 import { PipelinesSheet, pipelinesOf } from './Pipelines.tsx';
 import { RuleChips } from './Rules.tsx';
 import { RunDetail, type StartState } from './RunDetail.tsx';
+import { Schedules } from './Schedules.tsx';
 import { SetupWizard } from './Setup.tsx';
 import { SkillsSheet } from './Skills.tsx';
 import { store } from './store.ts';
@@ -161,6 +162,7 @@ function Shell({ data, patch, refresh }: { data: FactoryData; patch: (p: Partial
           <Tabs label="Project" value={project} onChange={setProject} className="web-tabs"
             items={[{ id: '', label: 'All', count: data.runs.length }, ...projects.map((p) => ({ id: p, prefix: p.includes('/') ? p.split('/')[0] + '/' : undefined, label: p.split('/')[1] ?? p }))]}>
             <Board data={data} project={project} selected={sel?.id} />
+            {project ? <Schedules schedules={data.schedules} project={project} token={token} desktop={data.desktop} /> : null}
           </Tabs>
         </main>
         {shown ? (

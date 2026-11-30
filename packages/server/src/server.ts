@@ -24,6 +24,8 @@ import { logMetrics } from '../../core/src/metrics.ts';
 import { open } from '../../core/src/platform.ts';
 import { specPending, type SpecDecision } from '../../core/src/approve.ts';
 import { inbox } from '../../core/src/inbox.ts';
+import { humanOnly } from '../../core/src/projectset.ts';
+import { listSchedules, schedules } from '../../core/src/schedule.ts';
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { AddressInfo } from 'node:net';
 import { childEnv, getSession, killTree, listSessions, resolveSpec, startSession, stopAll, subscribe } from '../../adapters/sessions.ts';
@@ -60,7 +62,7 @@ export function uiHandle({ method, url, headers = {}, body = '' }: UiRequest, { 
     if (!same(headers['x-factory-token'], token)) return reply(403, { error: 'missing or wrong token' });
     if (headers.origin !== undefined && !hosts.some((h) => headers.origin === `http://${h}`)) return reply(403, { error: 'cross-origin request' });
     if (route === '/runs') return reply(200, { runs: runsData() });
-    if (route === '/state') return reply(200, pageData({ resumable: resumable(), terminal: !!hostModules['node-pty'], desktop: !!guarded.spec })); // what page() embeds, for apps/web; never the token
+    if (route === '/state') return reply(200, pageData({ resumable: resumable(), terminal: !!hostModules['node-pty'], desktop: !!guarded.spec, schedules: schedulesData() })); // what page() embeds, for apps/web; never the token
     if (route === '/sessions') return reply(200, { sessions: listSessions() });
     if (route === '/metrics') { // #82: burn, outcomes and timing derived from the log; ?project=owner/repo&since=<ISO date>
       const q = (k: string) => u.searchParams.get(k) || undefined;
@@ -140,6 +142,19 @@ export const UI_ROUTES: Record<string, (x: Body) => unknown> = {
     if (!guarded.spec({ run, decision })) throw new Error('a confirmation is already open in the desktop app: answer it, then ask again');
     return { requested: decision };
   },
+  // Removing a schedule (#157) is only requested: the desktop app's main process shows F's reading of it in its own dialog and
+  // removes it through removeSchedule (schedule-confirm.ts). Adding one is never here: it is typed at your terminal (F schedule add).
+  '/schedules/remove': ({ id, reason }) => {
+    humanOnly('removing a schedule');
+    let known = false;
+    try { known = typeof id === 'string' && /^[0-9a-f]{8}$/.test(id) && Object.hasOwn(schedules(), id); } catch { /* unreadable: F schedule list says why */ }
+    if (!known) throw new Error('no such schedule: F schedule list shows them');
+    if (typeof reason !== 'string' || !reason.trim()) throw new Error('removing a schedule needs a reason: it is audited like a rule change');
+    if (process.platform !== 'darwin') throw new Error('scheduling is macOS-only: there is no LaunchAgent here to remove');
+    if (!guarded.schedule) throw new Error(`a schedule is removed from the desktop app, or at your own terminal: run F schedule remove ${id} --reason "…"`);
+    if (!guarded.schedule({ id, reason })) throw new Error('a confirmation is already open in the desktop app: answer it, then ask again');
+    return { requested: 'remove' };
+  },
   '/onboard/automerge': ({ repo, on }) => { // on is typed at the user's terminal (setAutoMerge asks there): never from the page
     if (on === true) throw new Error(`turning auto-merge on is confirmed at your own terminal: run F automerge ${repo} on`);
     setAutoMerge(repo, on); return onboardConfig();
@@ -197,7 +212,26 @@ export const budgetLeft = (b: { usd: number; tokens: number } | null | undefined
 export const hostModules: Record<string, unknown> = {};
 // Set only by the desktop app's main process (apps/desktop: rule-confirm.ts, spec-confirm.ts): it confirms a guarded write in a native
 // dialog, then writes it. In-process, like hostModules: no IPC channel or preload, and the page never sees it.
-export const guarded: { request?: (x: RuleRequest) => boolean; spec?: (x: { run: string; decision: SpecDecision }) => boolean } = {}; // false: a dialog is already open
+export const guarded: { request?: (x: RuleRequest) => boolean; spec?: (x: { run: string; decision: SpecDecision }) => boolean; schedule?: (x: { id: string; reason: string }) => boolean } = {}; // false: a dialog is already open
+// GET /api/state's schedules (#157): what the project page shows, picked field by field. Never the plist or log paths, the OS
+// user who added it, or the host name; a tick's why is scrubbed. F schedule list has the rest. Only F ui sends it, not F render.
+const word = (w: string) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b(?!/)`, 'gi'); // owner/repo#N stays: a login, not the user
+const me = () => { try { return os.userInfo().username; } catch { return ''; } }; // no passwd entry (a container): nothing to hide
+const plain = (x: unknown) => typeof x === 'string' ? scrubText(x).slice(0, 300) : undefined;
+const local = (x: unknown) => { // free text (a tick's why): also the host name and the OS user
+  if (typeof x !== 'string') return undefined;
+  let t = scrubText(x);
+  for (const [w, as] of [[os.hostname(), '[host]'], [me(), LOCAL_USER]] as const) if (w.length > 1) t = t.replace(word(w), as);
+  return t.slice(0, 300);
+};
+export function schedulesData() {
+  const macos = process.platform === 'darwin';
+  try {
+    return { macos, list: listSchedules().map((s) => { const l = s.last && typeof s.last === 'object' ? s.last : null;
+      return { id: s.id, repo: plain(s.repo), mode: plain(s.mode), every: plain(s.every), keepAwake: !!s.keepAwake, installed: s.installed, ...('broken' in s && { broken: true }),
+        last: l && { at: plain(l.at), ended: plain(l.ended), result: plain(l.result), exit: typeof l.exit === 'number' ? l.exit : null, ...(l.why && { why: local(l.why) }) } }; }) };
+  } catch { return { macos, list: [], error: 'the schedules store is unreadable: F schedule list says why' }; } // its message names the state dir
+}
 const checkRepo = (repo: unknown) => {
   const [owner, name, extra] = typeof repo === 'string' ? repo.split('/') : [];
   if (extra !== undefined || !LOGIN.test(owner || '') || !/^(?!\.\.?$)[\w.-]{1,100}$/.test(name || '')) throw new Error('repo must be owner/repo');
