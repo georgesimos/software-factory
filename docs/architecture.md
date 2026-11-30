@@ -22,19 +22,25 @@ software-factory/
 ├── .gitignore                node_modules, dist, .env* (keeps .env.example), .claude/
 ├── LICENSE                   Apache-2.0
 ├── README.md
+├── .github/workflows/
+│   ├── test.yml              `pnpm test` on Linux (Node 24 and 26), macOS and Windows (Node 24); see the tooling note below
+│   └── desktop.yml           packages and smoke-tests the unsigned desktop build on all three OSes (§2.4)
 ├── scripts/
-│   └── scrub-factory.sh      re-runnable scrub of personal branch names in factory test fixtures
+│   ├── scrub-factory.sh      re-runnable scrub of personal branch names in factory test fixtures
+│   └── screenshots*.mjs      screenshots of the playground and the dashboard (plus chrome.mjs, a Chrome finder)
 ├── docs/
 │   ├── architecture.md       this file
+│   ├── adr/                  decision records (0001-stack.md)
+│   ├── plans/                design plans: split, local-first, pipelines, ship-harness, cross-platform-audit
 │   └── research/
 │       ├── ai-engineering-flows.md   survey of AI engineering flows + gap list vs the factory
 │       ├── factory-efficiency.md     storage, speed and token levers for the pipeline
 │       └── tauri-vs-electron.md      desktop shell comparison (Electron chosen)
 ├── packages/
 │   ├── factory/              @software-factory/factory: the skill. ~/.claude/skills/software-factory symlinks here
+│   │   ├── API.md            the `F ui` HTTP API
 │   │   ├── SKILL.md          orchestration: modes, ground rules, stages 0–7, attach, evals, scheduling
 │   │   ├── factory.mjs       the F entry (SKILL.md calls this path): checks Node, then runs packages/cli's main()
-│   │   ├── (project.mjs moved to packages/core/src/project.ts in S8)
 │   │   ├── templates/        stack templates, data only: next-web.json, expo-mobile.json, _template.json, README.md
 │   │   ├── examples/
 │   │   │   └── budget-app/   PLAN.md + issues.json for "a personal budget app", and the F new --dry-run output
@@ -52,13 +58,17 @@ software-factory/
 │   │   │   ├── project.mjs   idea-to-app checks (run by project.test.mjs): commands, idempotency, queue, loop stops, adapter contracts
 │   │   │   └── web.e2e.mjs   Playwright run of the app against F ui (wizard, Skills; 375/1280 px, light/dark) and F render's file
 │   │   └── package.json      private; `test` = env -u CLAUDE_CODE_SESSION_ID node factory.mjs test
-│   ├── core/                 @software-factory/core: the logic moving out of factory.mjs (docs/plans/split.md). Run by Node directly
-│   │   └── src/              constants, log (event log, record), derive, burn, gate (gate/decide/risk/metrics), skills, rules, review,
-│   │                         workspace, github, sync, eval, project, onboard, demo, ship (packages/ship loading, dashboard hooks)
+│   ├── core/                 @software-factory/core: all of F's logic (docs/plans/split.md). TypeScript run by Node directly; no test script of its own, the factory self-test covers it
+│   │   └── src/              constants (caps, PRICES), log (event log, record), derive (derive, budget), burn (measured burn), gate
+│   │                         (gate/decide/risk), metrics, custom and route (custom steps, named pipelines), inbox, schedule, approve, claim,
+│   │                         skills, rules, notes, review, changes and items (PR and tracker access), ci, workspace, github, remote, sync,
+│   │                         eval, project, projectset, onboard, platform (spawning on every OS), scrub, demo, ship
 │   ├── cli/                  @software-factory/cli: main(argv), the F command switch and usage text
-│   ├── server/               @software-factory/server: `F ui` (uiHandle, UI_ROUTES, ui) and the dashboard renderer (page, render, runsData)
+│   ├── server/               @software-factory/server: `F ui` (server.ts: the API routes, the page data, the dashboard renderer)
 │   ├── adapters/             @software-factory/adapters: one file per provider, loaded by name
-│   │   ├── registry.ts       loads one-file-per-provider folders (hosts/, trackers/)
+│   │   ├── registry.ts       loads one-file-per-provider folders (hosts/, trackers/, ci/)
+│   │   ├── sessions.ts       runs and streams the harness sessions the server starts (headless, terminal, sdk); the host passes node-pty and the SDK in
+│   │   ├── ci/               CI providers: github-actions.ts, local.ts, none.ts, _template.ts, index.ts, README.md
 │   │   ├── harnesses/        AI harness registry (index.ts) auto-loads every <id>.ts/.mjs except _*: claude-code.ts, codex.ts, _template.ts
 │   │   ├── HARNESSES.md      add a harness in 4 steps
 │   │   ├── hosts/            repo hosts: github.ts, _template.ts, index.ts (contract, types), README.md (recipe)
@@ -83,10 +93,10 @@ software-factory/
 └── apps/
     ├── playground/           Vite playground: tokens, components, onboarding, board and run-detail mocks (`pnpm dev`)
     ├── web/                  the dashboard app, built into packages/factory/app.html
-    └── desktop/              Electron: F ui in-process, in a window (`pnpm --filter @software-factory/desktop start`)
+    └── desktop/              Electron: F ui in-process, in a window; src/ also holds the inbox notifications and the confirm dialogs (`pnpm --filter @software-factory/desktop start`)
 ```
 
-**Monorepo tooling.** The repo uses plain pnpm workspaces, with no Nx or Turborepo; at this size they would add config and caches without real speed-up. Add Turborepo (one `turbo.json`) if builds get slow. Root `pnpm test` runs the contrast check, then `pnpm -r test` across every package, which includes the factory self-test.
+**Monorepo tooling.** The repo uses plain pnpm workspaces, with no Nx or Turborepo; at this size they would add config and caches without real speed-up. Add Turborepo (one `turbo.json`) if builds get slow. Root `pnpm test` runs the contrast check, then `pnpm -r test` across every package that has a `test` script: factory (the self-test), ship, design-system, web and desktop. `.github/workflows/test.yml` runs that on every pull request and push to `main`, on Linux (Node 24 and 26), macOS (24) and Windows (24), with `fail-fast` off and a 15-minute timeout; it installs with `pnpm install --frozen-lockfile` and has read-only repository permissions. A Windows machine is therefore a supported place to run F, and the cross-platform spawn rules live in `packages/core/src/platform.ts`.
 
 **Runtime state is not in the repo.** It lives in `~/.claude/factory/` and is never committed (see [§3](#3-data-model)).
 
@@ -128,6 +138,9 @@ The skill never writes state itself. It runs `F` subcommands and acts on their J
 | Onboarding | `discover`, `sync`, `projects`, `automerge` | Finds local clones, imports open PRs and agent sessions. |
 | Rules | `rules`, `rules set`, `rules unset`, `checks`, `note`, `notes` | Per-project or global policy switches and step guidance; local checks that stand in for CI; one-shot run notes (`packages/core/src/notes.ts`). See [§5.2](#52-rules). |
 | Idea to app | `new`, `issues create`, `queue`, `loop`, `project` | In `packages/core/src/project.ts`. Validates the plan and issue batch Claude wrote, creates the repo and issues through the host and tracker adapters only with `--yes`, and picks the next issue in dependency order. See [§7.7](#77-start-from-an-idea). |
+| Custom steps | `steps`, `step` | Run and record a project's or pipeline's own steps around build. See [§2.7](#27-custom-steps). |
+| Burn | `usage` | `F usage RUN` prints the run's burn (measured or reported) and the `budget()` check; with no run, one line per run. See [§3.5](#35-token-burn). |
+| Schedules | `schedule add\|list\|remove\|run` | `next` or `triage` on a timer, as a macOS LaunchAgent; yours only, never an agent's. See [§2.9](#29-schedules). |
 | Housekeeping | `archive`, `render`, `demo`, `test`, `eval` | `eval` runs headless `claude -p` over the golden fixtures and costs tokens. |
 
 Environment overrides:
@@ -148,7 +161,7 @@ The dashboard is the React app in `apps/web`, built into one self-contained file
 - **`F render`**, on every `record()`, derives all runs (live and archived), merges in the session links from `sessions.json`, computes metrics overall and per project (merge rate, average iterations, median cycle time, revert rate, cost per merge), and writes `~/.claude/factory/dashboard.html` with that data in the `#data` tag. The page re-reads itself every 10 s (`reload` in the data), never under an open dialog. Without `F ui` it is read-only: each change shows or copies the command to run.
 - **The claude.ai Artifact**: `F render --artifact` publishes the same page through `artifact()`, which strips the document skeleton and the reload, scrubs local paths and refuses a page that still carries one, the login, the host name or a token.
 - **`F ui`** serves the file unfilled at `/?t=<token>`; the page reads `GET /api/state` and writes through the API (`packages/factory/API.md`).
-- **The desktop app** (`apps/desktop`, #56) runs the same server in Electron's main process (`serve()` from `@software-factory/server`, no second Node process) and loads that URL in a sandboxed window: no preload, no Node in the page, a CSP that allows only app.html's own inline scripts (by hash) and same-origin connections, every request to another origin cancelled, new windows and every permission but clipboard writes (the Copy buttons) denied; `https:` and `claude-cli://open` links go to the OS. One instance at a time: a second launch focuses the first. Closing the window quits the app, which stops the harness sessions it started (they run detached, in their own process group) and closes the server. Under a token the header has **Sessions** (#58): the sessions this server started, with Stop, Resume (an exited one, as `claude --resume` in a terminal) and Open in Claude, and in the desktop app **New terminal**, a person's own `claude` in a pseudo-terminal (node-pty; ConPTY on Windows) shown with xterm.js, in an attached repo. With no skill or plugin installed there is no `F` to copy, so the page data says `fMissing` and the setup wizard says how to install one. Vite builds the main, the server, core and each adapter and connector file to plain `.mjs` in the repo's own layout (`preserveModules`), with `app.html` and the templates copied beside them, because Node won't strip types under a packaged app's `node_modules`; `test/build.test.mjs` runs that tree from a `node_modules` folder under Node and under Electron's Node. `node-pty` and the Agent SDK stay external (native code, and files they spawn): they are the app's only runtime dependencies, which the main process hands to the server as `hostModules` for terminal and sdk sessions. `pnpm --filter @software-factory/desktop package` makes an unsigned build for the current OS from `dist/` plus a flat `npm install` of those two (no asar), and `smoke` runs that build's own binary as Node to serve the app and spawn a real pty. CI (`.github/workflows/desktop.yml`) packages and smoke-tests macOS, Windows and Linux, and runs the GUI e2e on the Linux build under Xvfb; nothing is signed or published.
+- **The desktop app** (`apps/desktop`, #56) runs the same server in Electron's main process (`serve()` from `@software-factory/server`, no second Node process) and loads that URL in a sandboxed window: no preload, no Node in the page, a CSP that allows only app.html's own inline scripts (by hash) and same-origin connections, every request to another origin cancelled, new windows and every permission but clipboard writes (the Copy buttons) denied; `https:` and `claude-cli://open` links go to the OS. One instance at a time: a second launch focuses the first. Closing the window quits the app, which stops the harness sessions it started (they run detached, in their own process group) and closes the server. Under a token the header has **Sessions** (#58): the sessions this server started, with Stop, Resume (an exited one, as `claude --resume` in a terminal) and Open in Claude, and in the desktop app **New terminal**, a person's own `claude` in a pseudo-terminal (node-pty; ConPTY on Windows) shown with xterm.js, in an attached repo. The app also posts the escalation inbox's notifications ([§2.8](#28-the-escalation-inbox)). With no skill or plugin installed there is no `F` to copy, so the page data says `fMissing` and the setup wizard says how to install one. Vite builds the main, the server, core and each adapter and connector file to plain `.mjs` in the repo's own layout (`preserveModules`), with `app.html` and the templates copied beside them, because Node won't strip types under a packaged app's `node_modules`; `test/build.test.mjs` runs that tree from a `node_modules` folder under Node and under Electron's Node. `node-pty` and the Agent SDK stay external (native code, and files they spawn): they are the app's only runtime dependencies, which the main process hands to the server as `hostModules` for terminal and sdk sessions. `pnpm --filter @software-factory/desktop package` makes an unsigned build for the current OS from `dist/` plus a flat `npm install` of those two (no asar), and `smoke` runs that build's own binary as Node to serve the app and spawn a real pty. CI (`.github/workflows/desktop.yml`) packages and smoke-tests macOS, Windows and Linux, and runs the GUI e2e on the Linux build under Xvfb; nothing is signed or published.
 
 Every `<` in that JSON is written as the escape sequence backslash-u-003c, so issue titles cannot break out of the script tag; the self-test asserts this. The page filters by project, and each run's detail has Pipeline, Review, Decision, Loop-backs, Sessions and Timeline sections; a split parent also gets an Epic section listing its children. For each linked agent session it offers a **Copy resume** button, which copies `cd '<cwd>' && claude --resume <id>` for Claude Code or `codex resume <id>` for Codex. The working directory is single-quoted for the shell. Ids that don't match `[\w.-]+` get no button. Above the sessions, an **Open in Claude** link (`claude-cli://open?cwd=…&q=…`) opens a new Claude Code terminal in the run's worktree (`worktree` in the page data, from `worktree.json`), or else the latest session's `cwd`, with "Continue factory run <id>. Run F state '<id>' first." pre-filled but not sent. Both values are `encodeURIComponent`-encoded; the path must be absolute with no `..` and no control or bidi characters, and the run id must look like `owner/repo#N` or `owner/repo:branch`, or there is no link. The handler exists only after the user has sent one message in an interactive `claude` session, which the tooltip says. Every other link stays `https:`-only. Each run card shows an "N sessions" chip when sessions are linked. When a step or a review axis was run by something other than the built-in brief, the pipeline stage or the review-matrix cell shows a small runner chip, such as `skill: brand-review` or `codex`, with a fallback reason in its tooltip. A theme switch offers System, Light and Dark; the choice is stored in `localStorage` under `sf.theme` and applied by an inline script before first paint, so there is no flash of the wrong theme.
 
@@ -163,16 +176,39 @@ The design system holds tokens in `tokens.ts`, from which CSS is generated, plus
 
 The dashboard (`apps/web`) is built from it.
 
-### 2.6 The planned app (not built)
+### 2.6 Still planned: `F serve`
 
-The app is planned to be local-first. Its pieces:
+The desktop shell is built ([§2.4](#24-the-dashboard)): Electron runs `F ui`'s server in-process and loads the dashboard. What is not built is `F serve`, a loopback HTTP server that would stream new events over Server-Sent Events so the app updates live; today the page re-reads `GET /api/state` every 10 s. `factory.mjs` stays the only writer either way: the app acts by invoking `F` commands and never edits `events.jsonl`. See [research/tauri-vs-electron.md](research/tauri-vs-electron.md) for why Electron over Tauri.
 
-- **Electron + Vite/React shell.** See [research/tauri-vs-electron.md](research/tauri-vs-electron.md) for why Electron over Tauri.
-- **Views** built from `@software-factory/design-system`.
-- **`F serve` (planned; not in `factory.mjs` yet):** a loopback-only HTTP server that serves `derive()` output and streams new events over Server-Sent Events, so the app updates live instead of re-reading the static page.
-- **`factory.mjs` stays the only writer.** The app reads through `F serve` and acts by invoking `F` commands, the same contract the skill follows. It never edits `events.jsonl`.
+### 2.7 Custom steps
+
+`packages/core/src/custom.ts` (design: `docs/plans/pipelines.md` §3). A project, or a named pipeline (`owner/repo@id`, `route.ts`), can add its own steps to `skills.json` as `steps.custom`: `{id, slot, when?, use, …}`, where `use` is any runner except the built-in brief (§5.1). A step has one of two slots:
+
+- `spec.after`: after the spec passes, before build. Project scope only; a pipeline may not hold one (`skills.ts`), since a pipeline is picked after build.
+- `build.after`: after the build's checks pass, before review. `when` globs limit it to changes that touch them; no `when` means every change.
+
+`F steps RUN <slot>` records `custom started` with the steps due now (the slot's live steps whose `when` matches the whole change, plus unanswered or failed ones from the previous build). The caller runs each and records `F step RUN <id> passed|failed [--tokens n --model id --usage json --cost-usd x] -` with the runner's reply on stdin. The reply goes through the review contract's checks (`stepFromText`): an id for another step, unknown fields, a bad severity or a dismissed finding records a **failed** step with a "reviewer output invalid" finding, never a pass. `custom` is a stage only `F steps` and `F step` write; `F event` refuses it.
+
+Core enforces that they run: `build started` is refused while a `spec.after` step has no result, `F axes` likewise for `build.after`, and `gate()` sends the run to `approve`, which escalates, when a due step has no result. A failed step loops back by its slot (`spec.after` to spec, `build.after` to build), and `decide()` escalates on a missing or failed one. A custom step can only add a failure: it never clears one and never moves the stage. Its tokens and dollars count toward the budget ([§3.5](#35-token-burn)).
+
+### 2.8 The escalation inbox
+
+`packages/core/src/inbox.ts` lists every run that waits for a person, read off `derive()`'s runs with no state of its own. A run is in the inbox when its outcome is `escalated` (or `approve decided` escalate is recorded but not yet the outcome), `awaiting-approval` (until a spec answer is recorded), `needs-info`, or when its gate failed to `approve` (`failed`). Each item carries the reasons, the current iteration's open high and medium findings, and `since`; archived runs are never listed. Item text comes from issues, reviewers and intake, so every string is cut to one line without control or bidi characters.
+
+- **The page.** The server puts `inbox` in the page data (`server.ts`), and `apps/web/src/Inbox.tsx` renders the sheet.
+- **Approving a local item's spec.** `POST /inbox/spec` is only a request: the desktop app's main process shows the spec in its own dialog, asks the person to type the project, and writes through the same function as `F approve`. Plain `F ui` answers with the command to run instead. A GitHub Issues spec is answered on the issue.
+- **Desktop notifications** (`apps/desktop/src/inbox-ui.ts`, `inbox-watch.ts`). The main process reads the log (never writes it), posts a native notification when a run newly waits (clicking opens the inbox at that run), puts the count on the tray and dock badge, and skips any of those the OS lacks. More than three new waits at once become one summary. Seen waits (`inbox()`'s `key`: the run and its state) persist in the app's data folder, so a restart repeats nothing, and a first launch with no file only records what already waits. It looks when `events.jsonl` changes and every 30 s.
+
+### 2.9 Schedules
+
+`packages/core/src/schedule.ts`. `F schedule add <owner/repo> next|triage --every <5m-24h | daily HH:MM> [--keep-awake]` writes a macOS LaunchAgent (label `dev.software-factory.factory.<id>`) that runs `F schedule run <id>`; on any other OS `add` refuses and names the OS's own scheduler. Schedules live in `schedules.json` in the state folder, with each tick's lock, `last.json` and the last 10 tick logs in `schedule-<id>/`.
+
+- **Yours only.** `add`, `remove` and `run` are refused inside an agent session (`humanOnly`). `add` asks you to type the project name at your terminal, and `add` and `remove` (which needs `--reason`) are audited as `rules` events, like a rule change. The plist holds absolute node and `factory.mjs` paths, the state folder, and `PATH` and `HOME` only, never a token.
+- **A tick** takes its own claim and the project's lock, so two schedules never tick one project at once. It skips (and records why in `last.json`) while a run of the project is claimed, and for `next` also while any non-imported run is in progress with no claim; then it runs `/software-factory <mode> <owner/repo>` as a headless `claude` with the harness's pinned flags in the attached clone, waits up to 2 hours, and records ok or failed. `--keep-awake` wraps the tick in `caffeinate -i`.
+- `F schedule list` shows each schedule's last tick and flags one whose node or `factory.mjs` path no longer exists.
 
 ---
+
 
 ## 3. Data model
 
@@ -188,9 +224,9 @@ Each line is one event:
 - **`run`**, the run id, takes one of two forms:
   - `owner/repo#N` for an issue or an imported PR (they share GitHub's number space);
   - `owner/repo:<branch>` for an imported agent session that has no PR yet.
-- **`stage`** is one of `intake | spec | build | review | gate | approve`. `ship` records deploy state: `{run, stage: "ship", status: "passed|failed|started", connector, kind, env, state, url?, sha, at?, detail?, creator?}`, written only by `packages/ship`'s `track()` through `record()` (from `F sync`, `F postmerge`, and `F decide`/`F merge` under `deploy.preview`). `F event` refuses that stage and those fields, and ship events carry no session stamp. Another stage, `rules`, marks a rule change rather than a run event: `{run: "<owner/repo|default>", stage: "rules", status: "set|unset", key, value?, reason?, until?, setBy, via?}`. `derive()` skips these, `archive()` keeps them, and the dashboard shows them as rule history.
+- **`stage`** is one of `intake | spec | build | review | gate | approve`. `custom` records a custom step ([§2.7](#27-custom-steps)): `custom started` (`ids`, `slot`) from `F steps`, `custom passed|failed` (`id`, `slot`, `findings`) from `F step`. `ship` records deploy state: `{run, stage: "ship", status: "passed|failed|started", connector, kind, env, state, url?, sha, at?, detail?, creator?}`, written only by `packages/ship`'s `track()` through `record()` (from `F sync`, `F postmerge`, and `F decide`/`F merge` under `deploy.preview`). `F event` refuses that stage and those fields, and ship events carry no session stamp. Another stage, `rules`, marks a rule change rather than a run event: `{run: "<owner/repo|default>", stage: "rules", status: "set|unset", key, value?, reason?, until?, setBy, via?}`. `derive()` skips these, `archive()` keeps them, and the dashboard shows them as rule history. `F schedule add` and `remove` record on the same stage, with the key `schedule.<id>`.
 - **`status`** is one of `started | passed | failed | decided | reverted`, or one of the outcomes `rejected | needs-info | merged | escalated | closed | awaiting-approval | split`.
-- **The payload** is spread into the event: for example `summary`, `spec`, `pr`, `branch`, `axes`, `sha`, `range`, `axis`, `findings`, `reasons`, `next`, `action`, `facts`, `tokens` and `costUsd`. `F checks` records `build passed|failed` with `localChecks: {state, sha, commands: [{cmd, exit, ms}]}`, and `derive()` keeps the latest as `r.localChecks`.
+- **The payload** is spread into the event: for example `summary`, `spec`, `pr`, `branch`, `axes`, `sha`, `range`, `axis`, `findings`, `reasons`, `next`, `action`, `facts`, `tokens`, `costUsd`, `usage` and `model`. The last four are the reported burn ([§3.5](#35-token-burn)): `usage` is `{input, output, cacheRead, cacheWrite}` (and `tokens` becomes its sum), `model` a short model id. `F checks` records `build passed|failed` with `localChecks: {state, sha, commands: [{cmd, exit, ms}]}`, and `derive()` keeps the latest as `r.localChecks`.
 - **Runner stamp.** When `skills.json` names a non-default runner for the step (`intake`, `spec`, `build`, `review.<axis>` or an extra axis, `verifier` for `gate` events), `record()` adds `runner: {use, name?, path?, harness?}`. A `--fallback "<why>"` flag records `runner: {use: "default", fallback: {from, reason}}`. Default runners add nothing.
 - **Harness stamp.** When `CLAUDE_CODE_SESSION_ID` is set, `record()` adds `harness: "claude-code"`, `sessionId` and `cwd`. That is how a run links back to the session driving it.
 
@@ -214,6 +250,7 @@ The CLI never rewrites the log, with one exception: `archive` rewrites it by wri
 | `outcome` | the last outcome status. It resets to `in-progress` on a new `intake started` (a resume after needs-info), and leaves `awaiting-approval` on the next non-outcome event. |
 | `reverted` | `{pr, reason}` from `approve reverted` |
 | `costUsd`, `tokens` | summed from every event that reports them |
+| `burn` | per-stage, per-iteration and per-axis token and dollar cells, from reported events then replaced by measured transcript numbers when there are any. See [§3.5](#35-token-burn). |
 | `sessions[]` | distinct `sessionId`s with their last-seen time |
 | `parent` | set on a split child from the parent's `children` |
 | `deploys[]` | `ship` events: the latest `{connector, kind, env, state, status, url, sha, at, detail}` per connector and env. They never change the run's `stage`, `url`, `updated` or `outcome`. |
@@ -230,6 +267,8 @@ The CLI never rewrites the log, with one exception: `archive` rewrites it by wri
 | `sessions.json` | `sync` | `{ runId: [ {agent, id, cwd, last} ×≤5 ] }`, linking runs to local Claude Code and Codex sessions by branch |
 | `archive.jsonl` | `archive` | one compact run per line (derived state plus its last 5 events, `archived: true`) for finished runs older than N days (default 14) |
 | `events.jsonl.bak` | `archive` | the log as it was before the last archive |
+| `usage.json` | `measure()`, whenever burn is measured (runs whose events carry a session id) | cache for measured burn: per transcript file what was scanned (a byte offset and the token rows), per session its transcript files. Rebuildable; never holds message text |
+| `schedules.json` | `schedule add`, `remove` | `{ id: {id, repo, mode, every, keepAwake?, createdAt, setBy, via?} }`, one per LaunchAgent. An unreadable file is an error, never an empty store, so no agent is orphaned |
 | `dashboard.html` | `render`, called after every `record()` | the generated dashboard |
 
 ### 3.4 Per-run folder: `runDir = ~/.claude/factory/<run id with non-alphanumerics → "-">`
@@ -243,6 +282,8 @@ The CLI never rewrites the log, with one exception: `archive` rewrites it by wri
 | `wt/` | the run's **git worktree** on branch `factory/issue-N`. It shares the clone's object store and is created from `origin/factory/issue-N` when that branch exists (resume) or `origin/<base>` otherwise. |
 | `revert/` | a temporary worktree for `F revert`, always removed afterwards |
 
+A schedule's own folder, `schedule-<id>/`, holds its lock (`claim.json`), `last.json`, the last 10 `tick-*.log` and `launchd.log`.
+
 **Worktree cleanup.** Reaching a terminal outcome or `needs-info` runs `cleanup()`. It removes the worktree and its local branch **unless** the worktree has uncommitted changes or unpushed commits, in which case it is kept and a warning is printed. `F gc` sweeps the worktrees left behind by finished runs.
 
 **Dependencies.** `F deps` picks the cheapest way to get `node_modules`:
@@ -250,6 +291,22 @@ The CLI never rewrites the log, with one exception: `archive` rewrites it by wri
 - a pnpm lockfile: `pnpm install --frozen-lockfile --prefer-offline`, hard-linked from the store;
 - the same npm or yarn lockfile as the main clone and no workspaces: a copy-on-write clone of the main `node_modules` (`cp -c` on macOS, `--reflink=auto` elsewhere);
 - otherwise an offline-first install.
+
+### 3.5 Token burn
+
+`Run.burn` is `{measured, total, byStage, byIteration, byAxis, reported}`. Each cell is `{tokens, costUsd, cacheRead, unpriced, models, used}`: `costUsd` is `null` when no model in it has a price, `unpriced` counts the tokens with none, and `used` is the model that served most of the cell's non-cache-read tokens, counting only subagent rows when subagents did most of the work (`derive.ts`: `addBurn`, `finishBurn`).
+
+**Measured** (`packages/core/src/burn.ts`). The events carry the Claude Code session id. `measure()` finds that session's transcript under `~/.claude/projects/*/<id>.jsonl`, plus its `subagents/*.jsonl`, and `scanFile()` keeps only token counts, message ids, times and model ids (never message text), re-reading just the bytes appended since last time (`usage.json`). `attribute()` gives each message to a run and stage from the session's factory events around it: after a `started` event, that stage; otherwise the stage the next event closes. Messages before a session's first event are not factory work, and messages on imported runs are skipped. A subagent's transcript goes whole to the slot of its first message, and its review axis comes from its Agent description (`<axis> review RUN`, or `verifier RUN`), else `other`. Dollars come from `PRICES` in `constants.ts` by model id (fast mode 2x); a model with no price adds tokens to `unpriced` and no dollars. The prices are copied by hand, so they need keeping current.
+
+**Reported, as the fallback.** An event that carries `tokens`, `costUsd`, `usage` or `model` adds a cell to `burn` with `measured: false`: the driving session copies them from a subagent's result into `F review`, `F step` or the verifier's `F event` (the flags are in `SKILL.md`). A reported event without `costUsd` is priced from its `usage` and `model` when both are known. When a run has measured rows, the measured cells replace the reported ones, and the reported total is kept as `burn.reported`; reported per-axis cells survive only when no subagent transcript gave an axis. The model's own numbers are untrusted: `validateUsage` accepts only non-negative integers in the four `usage` fields and a short model id.
+
+**`budget(r, cap)` is the single source** of the budget check (`derive.ts`); `gate`, `decide`, `F headless-args`, `F usage` and the project spend in `F project` all call it, so the caps cannot drift apart.
+
+- Measured dollars win when the run's total is priced: the budget is spent when they exceed the cap ($5 by default; the `run.budgetUsd` rule and a pipeline can only lower it).
+- Otherwise the reported dollars are compared with the cap, and the token cap (3M) also applies. Measured tokens do not count cache reads; reported tokens are the sum of the four `usage` fields, so they do.
+- It returns `{over, usd, tokens, source}`, where `source` is `measured` or `reported`, and reasons print it: `budget reached ($3.2, 410000 tokens, measured)`.
+
+**What is shown.** `F usage RUN` prints the burn and `budget(r)`. The run detail shows the burn with a Measured or Reported badge. `GET /api/metrics` (`packages/core/src/metrics.ts`, `apps/web/src/Metrics.tsx`) sums tokens and dollars by day, project, stage, axis, model and harness over any window, with the cache hit ratio, loops per run, cap-hit share and cost per merged PR. It is derived from the log and stored nowhere. A measured run's model is the transcript's own, so a model fallback shows as the measured model differing from the configured one (§5.1).
 
 ---
 
@@ -278,7 +335,7 @@ flowchart TD
   V --> G{"Stage 5 · F gate"}
   G -->|"blocking finding routed to spec, under the caps"| SP
   G -->|"blocking findings routed to build, under the caps"| B
-  G -->|"all passed, or a cap hit: 3 loops, $5, 3M tokens"| M{"Stage 6 · F merge<br/>re-decide from live GitHub"}
+  G -->|"all passed, or a cap hit: 3 loops, $5 budget"| M{"Stage 6 · F merge<br/>re-decide from live GitHub"}
   M -->|"every condition holds"| MG["gh pr merge --squash<br/>--match-head-commit reviewedSha"]
   M -->|"any condition fails"| ESC(["escalated · factory:needs-human"])
   MG --> PM{"Stage 7 · F postmerge<br/>CI on the merge commit, up to 20 min"}
@@ -300,7 +357,8 @@ On a loop-back, `reviewAxes()` re-reviews only the axes the new commits touch, p
 1. It refuses to run if any selected axis has no verdict.
 2. If every axis passed, it returns `next: approve`.
 3. Otherwise it routes to `spec` if any blocking finding has `route: "spec"`, and to `build` if not.
-4. If `iteration >= 3`, or the cost is over $5, or the tokens are over 3M, it returns `next: approve` instead, so the run stops looping and escalates.
+4. If `iteration >= 3` (the loop cap), or `budget()` says the run is over ([§3.5](#35-token-burn): measured dollars over $5, or with no price, reported dollars over $5 or more than 3M tokens), it returns `next: approve` instead, so the run stops looping and escalates. `run.loops` and `run.budgetUsd` rules and the run's pipeline can only lower these caps.
+5. Custom steps come first ([§2.7](#27-custom-steps)): a due step with no result goes to `approve`, and a failed one fails the gate and routes back by its slot.
 
 **Merge decision** (`decide(r, facts)`). The default is to escalate. The run merges only when **all** of these hold:
 
@@ -313,7 +371,8 @@ On a loop-back, `reviewAxes()` re-reviews only the axes the new commits touch, p
 - the diff is 300 lines or fewer (additions plus deletions);
 - no sensitive paths are touched;
 - `iteration <= 3`;
-- the run is within budget;
+- the run is within `budget()` ([§3.5](#35-token-burn));
+- no custom step is missing or failed;
 - if source files changed, a test file changed too;
 - a PR is recorded.
 
@@ -334,8 +393,8 @@ On a loop-back, `reviewAxes()` re-reviews only the axes the new commits touch, p
 | **Sensitive paths** | `SENSITIVE` matches auth, login, session, oauth, payments, billing, money and migrations; `.github/workflows/`; package manifests and lockfiles (npm, pnpm, yarn, bun, pip, poetry, Gemfile, Go, Cargo); `.env*`; `.claude/**` and `.codex/`, whose settings, hooks, skills and agents a headless runner in the worktree would load; `.mcp.json`; and `.factory/`, where a git project's local items live (untracked, so a change that has one wrote it itself). Without `--bare`, `claude -p` runs a repo's hooks and MCP servers with no trust prompt. `risk` checks them before the build, `decide` after. | Auto-merging changes to security, money, CI or the supply chain |
 | **Split inheritance** | A child of a split records its parent's `origin` and `originAssociation`, so an untrusted parent makes the child risky and never auto-merged. | Laundering an untrusted request through child issues |
 | **Test gate** | Source changed with no test file changed: escalate. Docs-only changes pass. | Untested behaviour changes |
-| **Caps** | Loop cap 3, budget $5 or 3M tokens, diff cap 300 lines, CI-fix cap 2 (in `SKILL.md`), post-merge watch of 20 min. | Runaway loops and cost, and oversized auto-merges |
-| **Headless runs** | `F headless-args` pins `claude -p` flags: `--output-format json`, `--permission-prompts none`, `auto` mode only with `--write` (build), otherwise `manual` with a read-only allowlist, `--json-schema` for reviews, `--setting-sources user` and `--strict-mcp-config` (no repo hooks or MCP), no `--bare` (it would skip the skill being run), `--max-budget-usd` from the run's remaining budget, and with `--step` the step's `--model`, `--effort` and `--fallback-model`. It refuses imported runs and a spent budget. A missing `structured_output` is a failed review. | Unattended runs drifting with `-p` defaults, repo-supplied hooks or MCP servers running untrusted, and runaway cost |
+| **Caps** | Loop cap 3, run budget $5, diff cap 300 lines, CI-fix cap 2 (in `SKILL.md`), post-merge watch of 20 min. The budget is `budget()`'s ([§3.5](#35-token-burn)): measured dollars win when known; with no price, reported dollars or 3M tokens apply, and measured tokens leave out cache reads. Rules and pipelines can only lower the loop and budget caps. | Runaway loops and cost, and oversized auto-merges |
+| **Headless runs** | `F headless-args` pins `claude -p` flags: `--output-format json`, `--permission-prompts none`, `auto` mode only with `--write` (build), otherwise `manual` with a read-only allowlist, `--json-schema` for reviews, `--setting-sources user` and `--strict-mcp-config` (no repo hooks or MCP), no `--bare` (it would skip the skill being run), `--max-budget-usd` from the run's remaining budget (`budget()`), and with `--step` the step's `--model`, `--effort` and `--fallback-model`. It refuses imported runs and a spent budget. A missing `structured_output` is a failed review. | Unattended runs drifting with `-p` defaults, repo-supplied hooks or MCP servers running untrusted, and runaway cost |
 | **Imported runs** | `sync` imports are tracked only: `decide()` always escalates them, and the skill never builds, pushes or merges them. | The factory taking over a human's or another agent's PR |
 | **Rules are stricter-only** | A closed set (`ci`, `checks.commands`, `diffCap`), each with a reason, the `gh` login that set it, and an optional expiry. CI that isn't required is never green: `decide()` then needs `F checks` passing on the reviewed commit, with the current command list, or it escalates. See [§5.2](#52-rules). | A rule, or the model, quietly turning CI off |
 | **Merge-exact-commit** | `--match-head-commit reviewedSha` | Merging code that was not reviewed |
@@ -602,8 +661,8 @@ The self-test unsets `CLAUDE_CODE_SESSION_ID`, because some of its assertions ch
 
 ## 9. Roadmap
 
-- **Desktop app.** An Electron + Vite/React shell built from `@software-factory/design-system`, fed by a new `F serve` command: a loopback HTTP server plus SSE over `derive()`. `factory.mjs` remains the only writer.
-- **Model per event.** Record which model produced each intake, spec, review and verifier event, next to `tokens` and `costUsd`, so the dashboard can attribute cost and quality per model and per axis.
+- **Live updates.** The desktop shell is built. `F serve` is not: a loopback HTTP server plus SSE over `derive()`, so the app stops re-reading `GET /api/state` every 10 s. `factory.mjs` remains the only writer.
+- **Quality per model.** Done: events record `usage` and `model`, measured burn records the model per transcript message, models are chosen per step ([§5.1](#51-runners)), and the Metrics sheet splits tokens and dollars by model and axis. Not done: a split of outcomes (passes, loop-backs, merges) by model, and choosing a model per step from that data rather than from a preset.
 - **SQLite index.** `events.jsonl` stays the append-only source of truth. A rebuildable SQLite index would replace the full re-derive on every render once logs grow, while `archive` keeps the live log small until then.
 - **Build orchestration (only if needed).** Turborepo on top of pnpm for cached, affected-only builds once the desktop app makes builds slow.
 - **Ship harness.** Phase 0 (read-only connectors, GitHub Deployments, `deploy.preview`) is built in `packages/ship`; the next phases (Vercel logs, Neon branches, Expo/EAS, store state, the Ship view) follow [docs/plans/ship-harness.md](plans/ship-harness.md), each provider as one connector file plus its fixture. Other third-party integrations (Sentry, Figma, PagerDuty) are still out of scope. Only `SKILL.md`'s intake fetch, comment and label steps are GitHub-specific, so another tracker can be swapped in later (see "Other trackers" in `SKILL.md`). Running with no GitHub at all (any git host or none, local work items, pluggable CI) is planned in [docs/plans/local-first.md](plans/local-first.md).
