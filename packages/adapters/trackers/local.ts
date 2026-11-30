@@ -101,7 +101,7 @@ export function label(ctx: Ctx, { path: at, id: n, add = [], remove = [] }: { re
   if (!/^\d+$/.test(n)) throw new Error(`no item ${n} in .factory/issues`);
   const file = path.join(dirOf(ctx, at), `${n}.md`), i = readItem(file);
   const labels = [...new Set([...i.labels.filter((l) => !remove.includes(l)), ...add])];
-  const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_TRUNC | (fs.constants.O_NOFOLLOW ?? 0));
-  try { fs.writeFileSync(fd, `---\ntitle: ${JSON.stringify(i.title)}\nstate: ${i.state}\nlabels: ${JSON.stringify(labels)}\n---\n\n${i.body}\n`); } finally { fs.closeSync(fd); }
+  const fd = fs.openSync(file, fs.constants.O_WRONLY | (fs.constants.O_NOFOLLOW ?? 0)); // truncated after: O_TRUNC without O_CREAT is EINVAL on Windows
+  try { fs.ftruncateSync(fd); fs.writeFileSync(fd, `---\ntitle: ${JSON.stringify(i.title)}\nstate: ${i.state}\nlabels: ${JSON.stringify(labels)}\n---\n\n${i.body}\n`); } finally { fs.closeSync(fd); }
   return { labelled: true };
 }

@@ -237,7 +237,8 @@ test('the committed app.html carries nothing from the machine that built it', ()
   const html = fs.readFileSync(path.join(HERE, 'app.html'), 'utf8').replaceAll('georgesimos/software-factory', ''), host = os.hostname().split('.')[0];
   for (const re of [/\/Users\//, /\/home\//, /[A-Z]:\\{1,2}Users/i, /~\/(?!\.claude\/|\s)/]) assert.doesNotMatch(html, re); // ~/.claude/… is the documented generic path
   const user = os.userInfo().username;
-  if (user.length >= 3) assert.ok(!html.toLowerCase().includes(user.toLowerCase()), 'the login');
+  // CI's login is "runner", a word the page's own code uses; the file is built on a person's machine, not on CI
+  if (user.length >= 3 && !process.env.GITHUB_ACTIONS) assert.ok(!html.toLowerCase().includes(user.toLowerCase()), 'the login');
   if (host.length >= 3) assert.ok(!html.toLowerCase().includes(host.toLowerCase()), 'the host name');
   assert.doesNotMatch(html, SECRET);
 }); // runs after coreTest, on its state

@@ -265,7 +265,7 @@ export function onboardTest(cli) {
     assert.equal(again.projects['acme/app'].autoMerge, false); // ...and keeps the project's settings
     assert.equal(again.rules['acme/app'].policy.ci.value, 'skip');
     const txt = cli(['onboard'], '', { FACTORY_DIR: io.dir, HOME: home, USERPROFILE: home, PATH: process.env.PATH });
-    for (const re of [/✓ acme\/app {2}/, /acme\/app: web, desktop/, /acme\/app: ci="skip", checks\.commands=\["pnpm test"\] {3}auto-merge off/, hooks().create ? /Create from an idea: .*factory\.mjs new/ : /Create from an idea: coming soon/]) assert.match(txt, re);
+    for (const re of [/✓ acme\/app {2}/, /acme\/app: web, desktop/, /acme\/app: ci="skip", checks\.commands=\["pnpm test"\] {3}auto-merge off/, hooks().create ? /Create from an idea: .*factory\.mjs"? new/ : /Create from an idea: coming soon/]) assert.match(txt, re);
     assert.deepEqual(JSON.parse(cli(['onboard', 'ship', 'default', 'mobile'], '', { FACTORY_DIR: io.dir })), { ship: ['mobile'] });
     assert.throws(() => cli(['onboard', 'ship', 'default', 'tv'], '', { FACTORY_DIR: io.dir }), /web\|mobile\|desktop/);
     // An onboard.json from before desktop replaced database still loads: the stored database is dropped on read and on the next write.
@@ -617,7 +617,7 @@ export function skillsTest(cli) {
   assert.deepEqual(by('tk:hunter').runner, { use: 'provider', harness: 'claude-code', name: 'tk:hunter' });
   assert.deepEqual(by('tk:review-pr').runner, { use: 'skill', name: 'tk:review-pr' });
   assert.equal(by('design:accessibility-review').group, 'plugin: design');
-  assert.deepEqual(by('find-skills').runner, { use: 'brief', path: '~/.agents/skills/find-skills/SKILL.md' });
+  assert.deepEqual(by('find-skills').runner, { use: 'brief', path: path.join('~', '.agents', 'skills', 'find-skills', 'SKILL.md') });
   assert.equal(cat.global.filter((e) => e.name === 'house-review').length, 1);
   assert.equal(cat.global.find((e) => e.source === 'yours').runner.path, path.join(io.dir, 'briefs/a11y.md'));
   assert.deepEqual(cat.projects['acme/kit'].map((e) => e.name).sort(), ['kit-review', 'pj:pjs']);
@@ -699,7 +699,7 @@ export function skillsTest(cli) {
 // Fake HOME with Claude Code + Codex logs, then sync / re-sync / close-elsewhere against the gh + git stubs.
 export function syncTest(cli) {
   const home = path.join(io.dir, 'home'), repoPath = '/work/app';
-  const enc = repoPath.replace(/[^a-zA-Z0-9]/g, '-');
+  const enc = path.resolve(repoPath).replace(/[^a-zA-Z0-9]/g, '-'); // as sync resolves it: D:\\work\\app on Windows
   const put = (p, text) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); };
   put(path.join(home, '.claude/projects', enc, 'a.jsonl'), '{"gitBranch":"dev/feat-a","message":"secret prompt"}\n{"gitBranch":"HEAD"}\n');
   put(path.join(home, '.claude/projects', enc + '--claude-worktrees-wip', 'b.jsonl'), '{"gitBranch":"dev/wip-9"}\n{"gitBranch":"old/merged"}\n{"gitBranch":"dev/squashed"}\n{"gitBranch":"factory/issue-9"}\n');
@@ -876,7 +876,8 @@ export function worktreeTest(cli) {
   assert.equal(w.branch, 'factory/issue-3');
   assert.ok(fs.existsSync(path.join(w.path, 'package.json')));
   assert.match(cli(['deps', R], '', env2), process.platform === 'darwin' ? /cloned copy-on-write/ : /./);
-  assert.ok(fs.existsSync(path.join(w.path, 'node_modules', 'dep', 'index.js')));
+  // Windows installs instead of cloning (no reflink on NTFS), and this lockfile lists no dependency
+  if (process.platform !== 'win32') assert.ok(fs.existsSync(path.join(w.path, 'node_modules', 'dep', 'index.js')));
   // F checks: the checks.commands rule runs in the worktree on a clean HEAD; exit codes are recorded, output goes to a file.
   assert.throws(() => cli(['checks', R], '', env2), /no checks.commands rule/);
   cli(['rules', 'set', 'acme/wt', 'checks.commands', '["test -f package.json","echo checked-$((40+2))"]', '--reason', 'Actions billing'], '', env2);

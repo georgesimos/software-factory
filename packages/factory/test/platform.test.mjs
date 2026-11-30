@@ -209,7 +209,7 @@ test('F install-cli in a temp HOME: the shim runs factory help, a re-run is idem
   const first = install();
   assert.equal(first.status, 0, first.stderr);
   const out = JSON.parse(first.stdout);
-  assert.equal(out.onPath, true);
+  assert.equal(out.onPath, process.platform !== 'win32'); // Windows judges the registry Path a new shell gets, which this temp folder is not on
   assert.equal(fs.realpathSync(out.dir), fs.realpathSync(bin));
   assert.equal(install().status, 0);
   const shim = path.join(bin, process.platform === 'win32' ? 'factory.cmd' : 'factory');

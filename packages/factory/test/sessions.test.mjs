@@ -1,7 +1,7 @@
 // H1: the harness launch contract, the session runner and /api/sessions, against test/bin's claude stub only.
 // test/bin goes first on PATH and nothing else that could hold a real `claude`: a real one would start a paid run.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,9 +20,12 @@ import { procStart, readClaim, statTicks, takeClaim, unclaim } from '../../core/
 
 setup();
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-shome-'));
-const stubEnv = { ...process.env, PATH: [path.join(HERE, 'test', 'bin'), path.dirname(process.execPath)].join(path.delimiter), HOME: home, USERPROFILE: home };
+// Windows spells it Path outside Git Bash; a second, upper-case key would leave the real one first for a case-blind lookup
+const noPath = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH'));
+const stubEnv = { ...noPath, PATH: [path.join(HERE, 'test', 'bin'), path.dirname(process.execPath)].join(path.delimiter), HOME: home, USERPROFILE: home };
 Object.assign(process.env, { PATH: stubEnv.PATH, HOME: home, USERPROFILE: home }); // detect() and login() spawn from this process's PATH
 const claude = harnesses.find((h) => h.id === 'claude-code');
+const HEADLESS_WIN = process.platform === 'win32' && 'headless claude refuses a .cmd shim on Windows (it needs a native claude.exe), and the stub is a node script';
 const codex = harnesses.find((h) => h.id === 'codex');
 const finished = (s) => new Promise((resolve) => { const ev = []; subscribe(s, (e) => { ev.push(e); if (e.type === 'exit') resolve(ev); }); });
 const LOCAL = 'local_0123abcd-0123-4567-89ab-0123456789ab';
@@ -114,7 +117,7 @@ test('openSession() (F open <id>, POST /api/sessions/open): the desktop app when
   assert.equal(opened.length, 4, 'opened only the desktop links, never while a resume was refused');
 });
 
-test('a spawned harness never inherits the ids of the session F runs in: headless, terminal and sdk', async () => {
+test('a spawned harness never inherits the ids of the session F runs in: headless, terminal and sdk', { skip: HEADLESS_WIN }, async () => {
   const env = { ...stubEnv, CLAUDE_CODE_SESSION_ID: 'outer-1', CLAUDE_CODE_HOST_SESSION_ID: LOCAL };
   const ev = await finished(startSession(claude, { mode: 'headless', prompt: 'x' }, { cwd: home, env }));
   assert.deepEqual(ev.find((e) => e.data?.subtype === 'init').data.parentIds, []);
@@ -132,7 +135,7 @@ test('openDesktop(): only a desktop session id gets the link, and opener() takes
   for (const bad of ['claude://claude.ai/settings', `claude://claude.ai/epitaxy/${LOCAL}x`, `claude://evil.test/epitaxy/${LOCAL}`]) assert.throws(() => opener(bad, 'darwin'), /refusing/, bad);
 });
 
-test('startSession() runs a headless launch and streams NDJSON events, text, stderr and the exit', async () => {
+test('startSession() runs a headless launch and streams NDJSON events, text, stderr and the exit', { skip: HEADLESS_WIN }, async () => {
   const s = startSession(claude, { mode: 'headless', prompt: 'hello there' }, { cwd: home, env: stubEnv, label: 't' });
   const ev = await finished(s);
   assert.equal(ev.find((e) => e.data?.subtype === 'init').data.session_id, 'stub-session');
@@ -149,7 +152,7 @@ test('startSession() runs a headless launch and streams NDJSON events, text, std
   assert.match((await finished(none)).find((e) => e.type === 'error').message, /claude is not installed/);
 });
 
-test('a session killed by a signal ends: exit carries the signal, and stop() is safe before, during and after', async () => {
+test('a session killed by a signal ends: exit carries the signal, and stop() is safe before, during and after', { skip: HEADLESS_WIN }, async () => {
   const s = startSession(claude, { mode: 'headless', prompt: 'x' }, { cwd: home, env: { ...stubEnv, STUB_HANG: '1' }, label: 'hang' });
   await new Promise((r) => { const off = subscribe(s, (e) => { if (e.data?.subtype === 'init') { off(); r(); } }); });
   const end = finished(s);
@@ -192,7 +195,7 @@ test('the command is found on the PATH and PATHEXT the session gets, not this pr
   assert.throws(() => resolveSpec({ cmd: 'claude', args: ['-p'] }, { PATH: 'C:\\other' }, resolve), { code: 'ENOENT', message: 'claude is not installed' }); // never the bare name, which Windows looks up in the current folder first
 });
 
-test('a session keeps at most MAX_BYTES of events and says what it dropped', async () => {
+test('a session keeps at most MAX_BYTES of events and says what it dropped', { skip: HEADLESS_WIN }, async () => {
   const s = startSession(claude, { mode: 'headless', prompt: 'x' }, { cwd: home, env: { ...stubEnv, STUB_BIG: '80' }, label: 'big' }); // ~5 MB
   await finished(s);
   assert.ok(s.events.reduce((n, e) => n + JSON.stringify(e).length, 0) <= MAX_BYTES);
@@ -262,7 +265,7 @@ test('resumeFor(): only a still-active run whose last event the stopped session 
   assert.equal(budgetLeft({ usd: COST_CAP * 0.9, tokens: TOKEN_CAP / 2 }), COST_CAP - COST_CAP * 0.9);
 });
 
-test('the newest session of a run it may resume is kept (emptied) when finished sessions are pruned', async () => {
+test('the newest session of a run it may resume is kept (emptied) when finished sessions are pruned', { skip: HEADLESS_WIN }, async () => {
   const keep = startSession(claude, { mode: 'headless', prompt: 'x' }, { cwd: home, env: { ...stubEnv, STUB_HANG: '1' }, label: 'acme/app#77' });
   await new Promise((r) => { const off = subscribe(keep, (e) => { if (e.data?.subtype === 'init') { off(); r(); } }); });
   const end = finished(keep); keep.stop(); await end;
@@ -284,7 +287,7 @@ test('launchSession(): a run left active by a stopped session resumes that harne
   assert.throws(() => launchSession({ repo: 'acme/app', issue: 10 }, stubEnv), /active run/, 'it exited 0: the run is active for its own reasons');
 });
 
-test('startRun() (F start, POST /api/runs): launchSession\'s checks, then a detached headless run that logs to the run\'s folder', async () => {
+test('startRun() (F start, POST /api/runs): launchSession\'s checks, then a detached headless run that logs to the run\'s folder', { skip: process.platform === 'win32' && 'the stub runs under a cmd.exe shim there' }, async () => {
   for (const [x, re] of [[undefined, /owner\/repo#N/], ['acme/app 7', /owner\/repo#N/], ['acme/app#7; rm -rf ~', /owner\/repo#N/], ['acme/nope#7', /not attached/], ['acme/app#0', /positive issue number/]])
     assert.throws(() => startRun(x, stubEnv, () => assert.fail('no spawn')), re, String(x));
   record('acme/app#40', 'approve', 'escalated', {});
@@ -348,7 +351,8 @@ test('#109: a mixed-case run id, a #102 claim at its old path, and a terminal on
   const id = 'Acme/Legacy#1', old = path.join(runDir(id), 'claim.json'); // where #102 wrote it
   claimAt(id, { pid: process.pid, since: procStart(process.pid), launcher: 'start', token: 'old' });
   assert.throws(() => takeClaim(id, 'session'), /already has a running session \(start, pid \d+\)/, 'a live #102 claim still holds the run');
-  assert.throws(() => takeClaim('acme/legacy#1', 'session'), /already has a running session/);
+  // a case-sensitive file system (Linux) finds a #102 claim only under the spelling that wrote it
+  if (fs.existsSync(path.join(runDir('acme/legacy#1'), 'claim.json'))) assert.throws(() => takeClaim('acme/legacy#1', 'session'), /already has a running session/);
   assert.equal(readClaim(id).token, 'old');
   assert.deepEqual(unclaim(id, true), { unclaimed: true, pid: process.pid, launcher: 'start' });
   assert.equal(fs.existsSync(old), false);
@@ -370,6 +374,8 @@ test('statTicks(): the start time from /proc/<pid>/stat, past a command name wit
   assert.equal(statTicks('42 (x)'), undefined);
   if (process.platform === 'linux') assert.match(procStart(process.pid), /^ticks:\d+$/);
 });
+// A start time this process never had, in the kind this OS records (a claim mixing kinds is unsure, so live).
+const REUSED = procStart(process.pid)?.startsWith('ticks:') ? 'ticks:1' : 'Mon Jan  1 00:00:00 2001';
 const claimAt = (id, c) => { fs.mkdirSync(runDir(id), { recursive: true }); fs.writeFileSync(path.join(runDir(id), 'claim.json'), JSON.stringify({ at: new Date().toISOString(), ...c })); };
 test('takeClaim(): one launcher per run across processes; a dead, reused or foreign pid doesn\'t hold it', { skip: process.platform === 'win32' && 'start times are POSIX (ps)' }, () => {
   const id = 'acme/claims#1', file = path.join(runDir(id), 'claim.json');
@@ -379,7 +385,7 @@ test('takeClaim(): one launcher per run across processes; a dead, reused or fore
   assert.throws(() => takeClaim(id, 'session'), /\(start, pid \d+\)/);
   a.release();
   assert.equal(fs.existsSync(file), false);
-  for (const [c, why] of [[{ pid: process.pid, since: 'Mon Jan  1 00:00:00 2001', launcher: 'start' }, 'a reused pid: its start time differs'],
+  for (const [c, why] of [[{ pid: process.pid, since: REUSED, launcher: 'start' }, 'a reused pid: its start time differs'],
     [{ pid: process.pid, since: procStart(process.pid)?.startsWith('ticks:') ? 'ticks:1' : lstartPlus(procStart(process.pid), 60_000), launcher: 'start' }, 'another start time'],
     [{ pid: 999_999_9, since: 'x', launcher: 'start' }, 'no such pid']]) {
     claimAt(id, c);
@@ -459,11 +465,12 @@ test('a claim held in another process refuses launchSession(), startRun() and a 
   assert.throws(() => startRun(id, stubEnv, () => assert.fail('no spawn')), /\(start, pid/, 'closed, but its process is still finishing');
   claimAt(id, { pid: process.pid, launcher: 'start' });
   assert.throws(() => startRun(id, stubEnv, () => assert.fail('no spawn')), /\(start, pid/, 'no start time (Windows): live while the pid is, finished run or not');
-  claimAt(id, { ...other, since: 'Mon Jan  1 00:00:00 2001' }); // that pid, reused since: stale
+  if (process.platform === 'win32') return; // start times are POSIX (ps): Windows checks a claim by pid alone, so a reused one still holds
+  claimAt(id, { ...other, since: REUSED }); // that pid, reused since: stale
   const killed = [], ghost = () => ({ pid: 999_999_9, on() { return this; }, unref() {}, kill() { killed.push(this.pid); } }); // no start time to read
   assert.throws(() => startRun(id, stubEnv, ghost), process.platform === 'win32' ? /x^/ : /could not read the start time of pid 9999999/);
   if (process.platform !== 'win32') assert.deepEqual([killed, readClaim(id)], [[999_999_9], undefined], 'killed, and the claim let go');
-  claimAt(id, { ...other, since: 'Mon Jan  1 00:00:00 2001' }); // that pid, reused since
+  claimAt(id, { ...other, since: REUSED }); // that pid, reused since
   const dead = (file, args, opts) => { opts.stdio.forEach((fd) => assert.equal(typeof fd, 'number')); return { pid: undefined, on() { return this; }, unref() {} }; };
   assert.throws(() => startRun(id, stubEnv, dead), /claude did not start/, 'past the claim: the closed run\'s claim was dropped');
   assert.equal(readClaim(id), undefined, 'no claim left behind');
@@ -485,7 +492,7 @@ test('a session started here claims under its harness\'s pid, so a harness the a
   end = finished(t); t.stop(); await end;
 });
 
-test('a start resumes from the newest F start log that wrote the run\'s last event, not just the newest log', () => {
+test('a start resumes from the newest F start log that wrote the run\'s last event, not just the newest log', { skip: process.platform === 'win32' && 'the stub runs under a cmd.exe shim there' }, () => {
   const id = 'acme/app#66', dir = runDir(id), now = Date.now(), stamp = (t) => new Date(t).toISOString().replace(/[:.]/g, '-');
   fs.mkdirSync(dir, { recursive: true });
   const log = (t0, t1, sid) => { const f = path.join(dir, `headless-${stamp(t0)}.log`); fs.writeFileSync(f, sid ? JSON.stringify({ type: 'system', subtype: 'init', session_id: sid }) + '\n' : 'no init\n'); fs.utimesSync(f, new Date(t1), new Date(t1)); };
@@ -498,7 +505,7 @@ test('a start resumes from the newest F start log that wrote the run\'s last eve
   assert.deepEqual(calls[0].slice(0, 2), ['--resume', 'old-sess']);
 });
 
-test('#105: an F start\'s clean exit is its log\'s last JSON line, past stderr and a long result; a killed one is resumable()', () => {
+test('#105: an F start\'s clean exit is its log\'s last JSON line, past stderr and a long result; a killed one is resumable()', { skip: process.platform === 'win32' && 'the stub runs under a cmd.exe shim there' }, () => {
   const now = Date.now(), stamp = (t) => new Date(t).toISOString().replace(/[:.]/g, '-');
   const log = (id, lines, payload = {}) => {
     fs.mkdirSync(runDir(id), { recursive: true });
@@ -615,7 +622,7 @@ test('serve().close(), the desktop app\'s quit: stops the sessions it started (d
   const u = new URL(url), H = { 'x-factory-token': u.searchParams.get('t'), origin: u.origin, 'content-type': 'application/json' };
   process.env.STUB_HANG = '1'; // the stub claude runs until killed
   let id;
-  try { ({ session: id } = await (await fetch(`${u.origin}/api/sessions`, { method: 'POST', headers: H, body: JSON.stringify({ repo: 'acme/app', issue: 91 }) })).json()); }
+  try { ({ session: id } = await (await fetch(`${u.origin}/api/sessions`, { method: 'POST', headers: H, body: JSON.stringify({ repo: 'acme/app', issue: 89 }) })).json()); } // not #91: the #113 log test reads #91, and this killed session would cover its last event on a fast run
   finally { delete process.env.STUB_HANG; }
   assert.equal(getSession(id).state, 'running');
   const s = getSession(id), stop = s.stop, how = [];
@@ -641,7 +648,7 @@ function fakePty(spawnError, pid) {
       _agent: { _useConpty: true, _useConptyDll: false, _pty: 1, _inSocket: {}, _outSocket: {}, _ptyNative: { kill: () => exit({ exitCode: null }) }, _conoutSocketWorker: { dispose() {} } } }; // on win32 closePty's close ends the child
   } };
 }
-test('terminalSession(): a person\'s own harness in the desktop app\'s pane, in the attached clone or the run\'s worktree', async () => {
+test('terminalSession(): a person\'s own harness in the desktop app\'s pane, in the attached clone or the run\'s worktree', { skip: process.platform === 'win32' && 'the stub runs under a cmd.exe shim there' }, async () => {
   const clone = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-tclone-')), wt = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-twt-'));
   saveProject('acme/term', clone);
   fs.mkdirSync(path.dirname(wtFile('acme/term#92')), { recursive: true }); fs.writeFileSync(wtFile('acme/term#92'), JSON.stringify({ path: wt }));
@@ -681,7 +688,7 @@ test('terminalSession(): a person\'s own harness in the desktop app\'s pane, in 
 
 const fakeSdk = (fail, result = { type: 'result', subtype: 'success' }) => ({ rec: {}, async *query(q) { this.rec.q = q; yield { type: 'system', subtype: 'init', session_id: 'sdk-1' }; if (fail) throw new Error('boom'); if (result) yield result; } });
 
-test('terminal mode: a pseudo-terminal from the host, with input and resize through /api/sessions/input', async () => {
+test('terminal mode: a pseudo-terminal from the host, with input and resize through /api/sessions/input', { skip: process.platform === 'win32' && 'the stub runs under a cmd.exe shim there' }, async () => {
   const pty = fakePty();
   const s = startSession(claude, { mode: 'terminal', resume: 'abc' }, { cwd: home, env: stubEnv, modules: { [PTY]: pty } });
   await new Promise((r) => setTimeout(r, 20));
@@ -944,10 +951,11 @@ test('Codex never drives a factory run: F start, POST /api/runs and POST /api/se
   assert.notEqual(f.status, 0); assert.match(f.stderr, /usage: start <owner\/repo#N>/);
   assert.equal(readClaim(id), undefined, 'no claim');
   assert.deepEqual(fs.existsSync(runDir(id)) ? fs.readdirSync(runDir(id)) : [], [], 'no log or prompt');
-  const t = terminalSession({ repo: 'acme/app', issue: 97, harness: 'codex' }, stubEnv, { [PTY]: fakePty(undefined, process.ppid) });
+  const holder = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e3)']); // a live pid not the runner's: on Windows stop() taskkills the pty's whole tree
+  const t = terminalSession({ repo: 'acme/app', issue: 97, harness: 'codex' }, stubEnv, { [PTY]: fakePty(undefined, holder.pid) });
   await new Promise((r) => setTimeout(r, 20));
-  assert.deepEqual([readClaim(id).launcher, readClaim(id).pid], ['terminal', process.ppid], 'a person\'s codex terminal holds the run like a claude one');
-  const end = finished(t); t.stop(); await end;
+  assert.deepEqual([readClaim(id).launcher, readClaim(id).pid], ['terminal', holder.pid], 'a person\'s codex terminal holds the run like a claude one');
+  const end = finished(t); t.stop(); await end; holder.kill();
 });
 
 test('F start logs, read by their own harness: a clean codex turn isn\'t misread as killed; no event or no such harness is unknown; a malformed first session id is skipped (#113)', () => {
@@ -960,6 +968,7 @@ test('F start logs, read by their own harness: a clean codex turn isn\'t misread
     record(id, 'intake', 'started', {});
   };
   const go = (id) => { const calls = []; startRun(id, stubEnv, (file, args) => { calls.push(args); return { pid: process.pid, on() { return this; }, unref() {} }; }); return calls[0]; };
+  const head = (a) => process.platform === 'win32' ? a.at(-1).split('" ')[1].split(' ').slice(0, 2) : a.slice(0, 2); // Windows: the harness args inside cmd.exe's /d /s /c line
   const started = JSON.stringify({ type: 'thread.started', thread_id: 'th-1' }), turn = JSON.stringify({ type: 'turn.started' }), init = (sid) => JSON.stringify({ type: 'system', subtype: 'init', session_id: sid });
   log('acme/app#90', [started, turn, JSON.stringify({ type: 'turn.completed', usage: {} }), '2026-11-24T00:00:00Z ERROR after the turn']);
   log('acme/app#91', [started, turn, JSON.stringify({ type: 'turn.failed', error: { message: 'x' } })]);
@@ -970,8 +979,8 @@ test('F start logs, read by their own harness: a clean codex turn isn\'t misread
   assert.deepEqual(['90', '91', '93', '95', '98', '99'].map((n) => resumable().includes(`acme/app#${n}`)), [false, false, false, false, true, true], 'only claude-code sessions are offered: that is what a POST resumes');
   for (const n of ['90', '93', '95']) assert.throws(() => go(`acme/app#${n}`), /already has an active run/, `${n}: clean, or unsure: no auto-resume`);
   assert.throws(() => go('acme/app#91'), /left active by a codex session: claude-code can't resume it/, 'never a codex thread id to claude');
-  assert.deepEqual(go('acme/app#98').slice(0, 2), ['--resume', 'cl-98'], 'a malformed id is skipped, not taken');
-  assert.deepEqual(go('acme/app#99').slice(0, 2), ['--resume', 'cl-99']);
+  assert.deepEqual(head(go('acme/app#98')), ['--resume', 'cl-98'], 'a malformed id is skipped, not taken');
+  assert.deepEqual(head(go('acme/app#99')), ['--resume', 'cl-99']);
   assert.ok(fs.readdirSync(runDir('acme/app#99')).filter((f) => /^headless-.*\.claude-code\.log$/.test(f)).length === 2, 'its own log says claude-code');
 });
 
@@ -1016,7 +1025,7 @@ test('codex sdk mode: never on a run (no pid for its claim); off a run, a thread
   assert.equal(sdk.rec.opts, undefined, 'nothing loaded or spawned');
   const s = go({});
   const ev = await finished(s);
-  assert.deepEqual([sdk.rec.how, sdk.rec.thread, sdk.rec.prompt, sdk.rec.opts.env.CLAUDE_CODE_SESSION_ID, sdk.rec.opts.codexPathOverride], ['start', { sandboxMode: 'read-only', approvalPolicy: 'never', workingDirectory: home }, 'hi', undefined, path.join(HERE, 'test', 'bin', 'codex')], 'the codex on the session\'s PATH, as an absolute path');
+  assert.deepEqual([sdk.rec.how, sdk.rec.thread, sdk.rec.prompt, sdk.rec.opts.env.CLAUDE_CODE_SESSION_ID, sdk.rec.opts.codexPathOverride], ['start', { sandboxMode: 'read-only', approvalPolicy: 'never', workingDirectory: home }, 'hi', undefined, process.platform === 'win32' ? undefined : path.join(HERE, 'test', 'bin', 'codex')], 'the codex on the session\'s PATH, as an absolute path (on Windows the stub is an npm .cmd shim: the SDK finds its own)');
   assert.deepEqual([s.harnessSession, ev.filter((e) => e.type === 'event').length, ev.at(-1).code], ['th-1', 3, 0]);
   await finished(go({ resume: 'th-1' }));
   assert.deepEqual([sdk.rec.how, sdk.rec.id, sdk.rec.thread.sandboxMode], ['resume', 'th-1', 'read-only']);

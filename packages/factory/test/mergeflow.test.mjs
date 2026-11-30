@@ -83,7 +83,7 @@ test('#137: a -diff file over 1 MB still counts every line, and a blob git can\'
   try { assert.throws(() => facts({ id: 'local/big#6', events: [], reviewedSha: s }), /cannot read blob/); } finally { io.git = prev; }
 });
 
-test('#137: a -diff file whose name is pathspec magic (":(top)big.ts") still counts every line', () => {
+test('#137: a -diff file whose name is pathspec magic (":(top)big.ts") still counts every line', { skip: process.platform === 'win32' && 'Windows git refuses a ":" in a path name (core.protectNTFS)' }, () => {
   const d = repo('magic'); sync('local/magic', d);
   g(d, 'checkout', '-q', '-b', 'factory/issue-8');
   const blob = execFileSync('git', ['-C', d, 'hash-object', '-w', '--stdin'], { input: 'x\n'.repeat(5000), encoding: 'utf8' }).trim(); // plumbing: no file system takes this name on Windows

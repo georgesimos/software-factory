@@ -10,4 +10,7 @@ if (typeof window !== 'undefined') {
   proto.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
   proto.close ??= function (this: HTMLDialogElement) { this.removeAttribute('open'); this.dispatchEvent(new Event('close')); };
   Element.prototype.scrollIntoView ??= function () {};
+  // Node 25+ has its own localStorage (undefined without --localstorage-file), and vitest keeps a global Node already has over jsdom's
+  const dom = (globalThis as { jsdom?: { window: Window } }).jsdom;
+  for (const k of ['localStorage', 'sessionStorage'] as const) if (!globalThis[k] && dom) Object.defineProperty(globalThis, k, { value: dom.window[k], configurable: true });
 }
